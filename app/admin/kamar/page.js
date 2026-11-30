@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useLoad, useAct, Modal, Loading, Busy, Title, useUI } from '../ui';
+import { useLoad, useAct, Modal, Loading, Busy, Title, RowMenu, useUI } from '../ui';
 import { adm, unit, fmtDateTime } from '@/lib/client';
 import KeyIcon from '@/app/keyicon';
 
@@ -20,7 +20,8 @@ export default function Kamar() {
       { title: on ? 'Aktifkan pembagian kamar?' : 'Nonaktifkan pembagian kamar?', okText: on ? 'Ya, aktifkan' : 'Ya, nonaktifkan', danger: false });
     if (ok) run({ action: 'setRoomEnabled', open: on }, on ? 'Pembagian kamar diaktifkan' : 'Pembagian kamar dinonaktifkan');
   };
-  const retKey = async (r) => (await ask(`Konfirmasi kunci kamar ${r.nomor} sudah dikembalikan ke panitia?`, { title: 'Kunci dikembalikan?', okText: 'Ya, sudah kembali', danger: false })) && run({ action: 'returnKey', room_id: r.id, nomor_kamar: r.nomor }, `Kunci kamar ${r.nomor} tercatat dikembalikan`);
+  // bisa dibatalkan, jadi langsung dicatat tanpa konfirmasi; tombol Batalkan muncul di notifikasi
+  const retKey = (r) => run({ action: 'returnKey', room_id: r.id, nomor_kamar: r.nomor }, `Kunci kamar ${r.nomor} tercatat dikembalikan`, { quiet: true, undo: { body: { action: 'undoReturnKey', room_id: r.id, nomor_kamar: r.nomor }, text: `Pengembalian kunci kamar ${r.nomor} dibatalkan` } });
   const fset = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const save = async () => {
     const r = await run({ action: form.id ? 'updateRoom' : 'addRoom', ...form }, form.id ? 'Kamar diperbarui' : 'Kamar ditambahkan');
@@ -103,8 +104,10 @@ export default function Kamar() {
                   <td className="act"><span className="acts">
                     {r.key_taken_at && !r.key_returned_at && <button className="btn sm g" onClick={() => retKey(r)}>Kunci kembali</button>}
                     <button className="btn sm b" onClick={() => setPid(r.id)}>Atur penghuni</button>
-                    <button className="btn sm y" onClick={() => setForm({ id: r.id, nomor: r.nomor, nama: r.nama || '', kapasitas: r.kapasitas || '', catatan: r.catatan || '' })}>Ubah</button>
-                    <button className="btn sm r" onClick={() => del(r)}>Hapus</button>
+                    <RowMenu title={'Kamar ' + r.nomor} items={[
+                      { label: 'Ubah kamar', hint: 'Nomor, nama, kapasitas, keterangan', onClick: () => setForm({ id: r.id, nomor: r.nomor, nama: r.nama || '', kapasitas: r.kapasitas || '', catatan: r.catatan || '' }) },
+                      { label: 'Hapus kamar', group: 'Hapus permanen', hint: r.penghuni.length ? `${r.penghuni.length} penghuni kembali jadi belum dapat kamar` : undefined, danger: true, onClick: () => del(r) },
+                    ]} />
                   </span></td>
                 </tr>);
             })}</tbody></table></div>
@@ -179,8 +182,8 @@ function Penghuni({ id, d, run, onClose }) {
     run({ action: 'setKeyHolder', room_id: id, employee_id: p.id, nama_peserta: p.nama, nomor_kamar: room.nomor }, `${p.nama} menjadi pembawa kunci kamar ${room.nomor}`);
   };
   const resetKey = async () => (await ask(`Kembalikan kunci kamar ${room.nomor} menjadi belum diambil? Pembawa kunci dikosongkan, penghuni mana pun bisa discan pertama lagi oleh panitia.`, { title: 'Reset kunci?', okText: 'Ya, reset', danger: true })) && run({ action: 'resetKey', room_id: id, nomor_kamar: room.nomor }, `Status kunci kamar ${room.nomor} direset`);
-  const retKey = async () => (await ask(`Konfirmasi kunci kamar ${room.nomor} sudah dikembalikan ke panitia?`, { title: 'Kunci dikembalikan?', okText: 'Ya, sudah kembali', danger: false })) && run({ action: 'returnKey', room_id: id, nomor_kamar: room.nomor }, `Kunci kamar ${room.nomor} tercatat dikembalikan`);
-  const undoRet = async () => (await ask(`Batalkan catatan pengembalian kunci kamar ${room.nomor}? Status kembali menjadi sudah diambil, belum dikembalikan.`, { title: 'Batalkan pengembalian?', okText: 'Ya, batalkan', danger: true })) && run({ action: 'undoReturnKey', room_id: id, nomor_kamar: room.nomor }, `Pengembalian kunci kamar ${room.nomor} dibatalkan`);
+  const retKey = () => run({ action: 'returnKey', room_id: id, nomor_kamar: room.nomor }, `Kunci kamar ${room.nomor} tercatat dikembalikan`, { quiet: true, undo: { body: { action: 'undoReturnKey', room_id: id, nomor_kamar: room.nomor }, text: `Pengembalian kunci kamar ${room.nomor} dibatalkan` } });
+  const undoRet = () => run({ action: 'undoReturnKey', room_id: id, nomor_kamar: room.nomor }, `Pengembalian kunci kamar ${room.nomor} dibatalkan`, { quiet: true, undo: { label: 'Kembalikan', body: { action: 'returnKey', room_id: id, nomor_kamar: room.nomor }, text: `Kunci kamar ${room.nomor} tercatat dikembalikan` } });
   const out = (p) => run({ action: 'unassignRoom', employee_ids: [p.id], nama_peserta: p.nama, nomor_kamar: room.nomor }, `${p.nama} dikeluarkan dari kamar ${room.nomor}`);
   return (
     <Modal title={'Kamar ' + room.nomor + (room.nama ? ' · ' + room.nama : '')} onClose={onClose}>

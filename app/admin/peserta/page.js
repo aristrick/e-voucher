@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useLoad, useAct, Modal, Pager, Loading, Busy, Title, useUI } from '../ui';
+import { useLoad, useAct, Modal, Pager, Loading, Busy, Title, RowMenu, useUI } from '../ui';
 import { adm, fmtFull, fmtDateTime, fmtTime } from '@/lib/client';
 
 const FILTERS = [['', 'Semua'], ['hadir', 'Sudah check-in'], ['belum', 'Belum check-in'], ['aktif', 'Sudah aktivasi'], ['nonaktif', 'Belum aktivasi'], ['tidakikut', 'Tidak ikut']];
@@ -64,10 +64,46 @@ export default function Peserta() {
   const qs = q.trim().toLowerCase();
   const tiRows = !td ? [] : td.rows.filter((e) => !qs || [e.nama, e.nik, e.divisi, e.cabang, e.tidak_ikut_ket].some((x) => String(x || '').toLowerCase().includes(qs)));
   const saveTi = async () => {
-    const r = await run({ action: 'setTidakIkut', nik: ti.e.nik, tidak_ikut: true, ket: ti.ket }, `${ti.e.nama} ditandai tidak ikut`);
+    const r = await run({ action: 'setTidakIkut', nik: ti.e.nik, tidak_ikut: true, ket: ti.ket }, `${ti.e.nama} ditandai tidak ikut`, { quiet: true, undo: { body: { action: 'setTidakIkut', nik: ti.e.nik, tidak_ikut: false }, text: `${ti.e.nama} kembali ikut` } });
     if (r.ok) setTi(null);
   };
-  const undoTi = async (e) => (await ask(`Batalkan tanda tidak ikut untuk ${e.nama}? Peserta kembali dihitung sebagai peserta yang ikut.`, { title: 'Batalkan tidak ikut?', okText: 'Ya, batalkan', danger: false })) && run({ action: 'setTidakIkut', nik: e.nik, tidak_ikut: false }, `${e.nama} kembali ikut`);
+  // bisa dibatalkan, jadi langsung dijalankan tanpa dialog konfirmasi; tombol Batalkan muncul di notifikasi
+  const undoTi = (e) => run({ action: 'setTidakIkut', nik: e.nik, tidak_ikut: false }, `${e.nama} kembali ikut`, { quiet: true, undo: { body: { action: 'setTidakIkut', nik: e.nik, tidak_ikut: true, ket: e.tidak_ikut_ket || '' }, text: `${e.nama} ditandai tidak ikut lagi` } });
+  const checkin = (e) => run({ action: 'checkinManual', nik: e.nik }, `${e.nama} berhasil check-in`, { quiet: true, undo: { body: { action: 'resetCheckin', nik: e.nik }, text: `Check-in ${e.nama} dibatalkan` } });
+  // reset: satu konfirmasi saja, langsung dari menu Aksi
+  const rCheckin = async (e) => (await ask(`Batalkan check-in ${e.nama}? Statusnya kembali Belum check-in dan harus dipindai ulang. Kupon dan undian yang sudah tercatat tidak ikut terhapus.`, { title: 'Reset check-in?', danger: true, okText: 'Ya, reset' })) && run({ action: 'resetCheckin', nik: e.nik }, 'Check-in direset');
+  const rAkun = async (e) => (await ask(`Reset password dan nomor HP ${e.nama}? Peserta perlu aktivasi ulang (isi nomor HP dan password baru).`, { title: 'Reset akun?', danger: true, okText: 'Ya, reset' })) && run({ action: 'resetPeserta', nik: e.nik }, 'Password dan nomor HP direset. Peserta bisa aktivasi ulang.');
+  const rKupon = async (e, k) => {
+    const all = !k;
+    if (await ask(all ? `Hapus semua catatan penukaran kupon ${e.nama} (${e.kupon.length} kupon)? Peserta bisa menukar kupon itu lagi.` : `Hapus catatan penukaran kupon ${k.nama} milik ${e.nama}? Peserta bisa menukarnya lagi.`, { title: all ? 'Reset semua kupon?' : 'Reset kupon?', danger: true, okText: 'Ya, reset' }))
+      run({ action: 'resetKupon', nik: e.nik, coupon_id: k?.id, kupon_nama: k?.nama }, all ? 'Semua kupon direset' : `Kupon ${k.nama} direset`);
+  };
+  const rUndian = async (e, u) => {
+    const all = !u;
+    if (await ask(all ? `Hapus semua catatan undian ${e.nama} (${e.undian.length} catatan)? Stok hadiah kembali dan peserta bisa diundi lagi.` : `Hapus catatan undian ${u.nama} milik ${e.nama}? Stok hadiah kembali dan peserta bisa diundi lagi.`, { title: all ? 'Reset semua undian?' : 'Reset undian?', danger: true, okText: 'Ya, reset' }))
+      run({ action: 'resetUndian', nik: e.nik, draw_id: u?.id, hadiah_nama: u?.nama }, all ? 'Semua undian direset' : `Undian ${u.nama} direset`);
+  };
+  // isi menu Aksi satu peserta; reset dikelompokkan di bawah garis, Hapus paling bawah
+  const menuFor = (e) => {
+    const resets = [
+      e.checked_in_at && { label: 'Reset check-in', hint: 'Kembali ke Belum check-in', onClick: () => rCheckin(e) },
+      e.aktif && { label: 'Reset password dan HP', hint: 'Peserta aktivasi ulang', onClick: () => rAkun(e) },
+      e.kupon.length > 0 && { label: e.kupon.length > 1 ? 'Reset kupon...' : `Reset kupon ${e.kupon[0].nama}`, hint: e.kupon.length > 1 ? 'Pilih kupon yang direset' : 'Bisa ditukar lagi', onClick: () => (e.kupon.length > 1 ? setRs(e) : rKupon(e, e.kupon[0])) },
+      e.undian.length > 0 && { label: e.undian.length > 1 ? 'Reset undian...' : `Reset undian ${e.undian[0].nama}`, hint: e.undian.length > 1 ? 'Pilih undian yang direset' : 'Stok hadiah kembali', onClick: () => (e.undian.length > 1 ? setRs(e) : rUndian(e, e.undian[0])) },
+    ].filter(Boolean);
+    resets.forEach((x) => { x.warn = true; });
+    if (resets[0]) resets[0].group = 'Reset data';
+    return [
+      (e.checked_in_at || e.kupon.length > 0) && { label: 'Kupon', hint: 'Tukar atau ubah kupon peserta', onClick: () => { setMsg(null); setKp(e); } },
+      { label: 'Ubah data', hint: 'Nama, NIK, divisi, cabang, jatah hadiah', onClick: () => { setMsg(null); setForm({ id: e.id, nik: e.nik, nama: e.nama, divisi: e.divisi || '', cabang: e.cabang || '', max_hadiah: e.max_hadiah || '' }); } },
+      d.ti_ready && (e.tidak_ikut_at
+        ? { label: 'Ikut lagi', hint: 'Batalkan tanda tidak ikut', onClick: () => undoTi(e) }
+        : { label: 'Tandai tidak ikut', hint: 'Pindah ke daftar Peserta tidak ikut', onClick: () => setTi({ e, ket: '' }) }),
+      ...resets,
+      { label: 'Hapus peserta', hint: 'Kupon dan undian peserta ikut terhapus', danger: true, group: 'Hapus permanen', onClick: async () => (await ask(`Hapus ${e.nama}? Riwayat kupon dan undian peserta ini ikut terhapus.`)) && run({ action: 'deleteEmployee', nik: e.nik }, 'Peserta dihapus') },
+    ];
+  };
+
 
   return (
     <>
@@ -123,14 +159,8 @@ export default function Peserta() {
                   ? <span><span className="chip">Aktif</span>{e.hp ? <span className="sub mono" style={{ marginTop: 3 }}>{e.hp}</span> : null}</span>
                   : <span className="chip warn">Belum aktivasi</span>}</td>
                 <td className="act"><span className="acts">
-                  {!e.checked_in_at && <button className="btn sm g" onClick={async () => (await ask(`Check-in manual untuk ${e.nama}? Waktu check-in dicatat sekarang.`, { title: 'Check-in manual', okText: 'Check-in' })) && run({ action: 'checkinManual', nik: e.nik }, `${e.nama} berhasil check-in`)}>Check-in</button>}
-                  {(e.checked_in_at || e.kupon.length > 0) && <button className="btn sm b" onClick={() => { setMsg(null); setKp(e); }}>Kupon</button>}
-                  {d.ti_ready && (e.tidak_ikut_at
-                    ? <button className="btn sm w" onClick={() => undoTi(e)}>Ikut lagi</button>
-                    : <button className="btn sm w" onClick={() => setTi({ e, ket: '' })}>Tidak ikut</button>)}
-                  <button className="btn sm y" onClick={() => { setMsg(null); setForm({ id: e.id, nik: e.nik, nama: e.nama, divisi: e.divisi || '', cabang: e.cabang || '', max_hadiah: e.max_hadiah || '' }); }}>Ubah</button>
-                  {(e.aktif || e.checked_in_at || e.kupon.length > 0 || e.undian.length > 0) && <button className="btn sm w" onClick={() => setRs(e)}>Reset</button>}
-                  <button className="btn sm r" onClick={async () => (await ask(`Hapus ${e.nama}? Riwayat kupon dan undian peserta ini ikut terhapus.`)) && run({ action: 'deleteEmployee', nik: e.nik }, 'Peserta dihapus')}>Hapus</button>
+                  {!e.checked_in_at && <button className="btn sm g" onClick={() => checkin(e)}>Check-in</button>}
+                  <RowMenu title={e.nama} items={menuFor(e)} />
                 </span></td>
               </tr>))}
             </tbody></table></div>
@@ -158,25 +188,7 @@ export default function Peserta() {
 
       {rs && (() => {
         const e = (one?.id === rs.id ? one : null) || d?.rows.find((x) => x.id === rs.id) || rs;   // data terbaru setelah tiap reset
-        const done = (t) => run(t.body, t.ok);
-        const resetKupon = async (k) => {
-          const all = !k;
-          if (await ask(all ? `Hapus semua catatan penukaran kupon ${e.nama} (${e.kupon.length} kupon)? Peserta bisa menukar kupon itu lagi.` : `Hapus catatan penukaran kupon ${k.nama} milik ${e.nama}? Peserta bisa menukarnya lagi.`, { title: all ? 'Reset semua kupon?' : 'Reset kupon?', danger: true, okText: 'Ya, reset' }))
-            done({ body: { action: 'resetKupon', nik: e.nik, coupon_id: k?.id, kupon_nama: k?.nama }, ok: all ? 'Semua kupon direset' : `Kupon ${k.nama} direset` });
-        };
-        const resetUndian = async (u) => {
-          const all = !u;
-          if (await ask(all ? `Hapus semua catatan undian ${e.nama} (${e.undian.length} catatan)? Stok hadiah kembali dan peserta bisa diundi lagi.` : `Hapus catatan undian ${u.nama} milik ${e.nama}? Stok hadiah kembali dan peserta bisa diundi lagi.`, { title: all ? 'Reset semua undian?' : 'Reset undian?', danger: true, okText: 'Ya, reset' }))
-            done({ body: { action: 'resetUndian', nik: e.nik, draw_id: u?.id, hadiah_nama: u?.nama }, ok: all ? 'Semua undian direset' : `Undian ${u.nama} direset` });
-        };
-        const resetCheckin = async () => {
-          if (await ask(`Batalkan check-in ${e.nama}? Statusnya kembali Belum check-in dan harus dipindai ulang. Kupon dan undian yang sudah tercatat tidak ikut terhapus.`, { title: 'Reset check-in?', danger: true, okText: 'Ya, reset' }))
-            done({ body: { action: 'resetCheckin', nik: e.nik }, ok: 'Check-in direset' });
-        };
-        const resetAkun = async () => {
-          if (await ask(`Reset password dan nomor HP ${e.nama}? Peserta perlu aktivasi ulang (isi nomor HP dan password baru).`, { title: 'Reset akun?', danger: true, okText: 'Ya, reset' }))
-            done({ body: { action: 'resetPeserta', nik: e.nik }, ok: 'Password dan nomor HP direset. Peserta bisa aktivasi ulang.' });
-        };
+        const resetCheckin = () => rCheckin(e), resetAkun = () => rAkun(e), resetKupon = (k) => rKupon(e, k), resetUndian = (u) => rUndian(e, u);
         return <Modal title={'Reset ' + e.nama} onClose={() => setRs(null)}>
           <p className="mute" style={{ marginTop: 0 }}>Pilih yang ingin direset. Aksi ini dicatat di History.</p>
           <h3 style={{ marginTop: 10 }}>Akun</h3>

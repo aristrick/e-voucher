@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useLoad, useAct, Modal, Loading, Title, useUI } from '../ui';
+import { useLoad, useAct, Modal, Loading, Title, RowMenu, useUI } from '../ui';
 import PwField from '../../pwfield';
 export default function Panitia() {
   const { ask } = useUI();
@@ -21,9 +21,11 @@ export default function Panitia() {
             <tr key={s.id}><td className="nm"><b>{s.username}</b></td><td data-label="Nama">{s.nama || '-'}</td>
               <td data-label="Status"><span className={'chip' + (s.aktif ? '' : ' off')}>{s.aktif ? 'Aktif' : 'Nonaktif'}</span></td>
               <td className="act"><span className="acts">
-                <button className="btn sm y" onClick={async () => (await ask(s.aktif ? `Nonaktifkan akun ${s.username}? Panitia ini tidak bisa scan lagi sampai diaktifkan kembali.` : `Aktifkan akun ${s.username}? Panitia ini bisa scan lagi.`, { title: s.aktif ? 'Nonaktifkan panitia?' : 'Aktifkan panitia?', okText: s.aktif ? 'Ya, nonaktifkan' : 'Ya, aktifkan', danger: s.aktif })) && run({ action: 'toggleStaff', id: s.id, aktif: !s.aktif }, s.aktif ? 'Akun dinonaktifkan' : 'Akun diaktifkan')}>{s.aktif ? 'Nonaktifkan' : 'Aktifkan'}</button>
-                <button className="btn sm w" onClick={() => setRs(s)}>Ganti password</button>
-                <button className="btn sm r" onClick={async () => (await ask(`Hapus akun ${s.username}?`)) && run({ action: 'deleteStaff', id: s.id }, 'Akun dihapus')}>Hapus</button>
+                <RowMenu title={s.username} items={[
+                  { label: s.aktif ? 'Nonaktifkan' : 'Aktifkan', hint: s.aktif ? 'Tidak bisa scan sampai diaktifkan lagi' : 'Bisa scan lagi', onClick: () => run({ action: 'toggleStaff', id: s.id, aktif: !s.aktif }, s.aktif ? `Akun ${s.username} dinonaktifkan` : `Akun ${s.username} diaktifkan`, { quiet: true, undo: { body: { action: 'toggleStaff', id: s.id, aktif: s.aktif }, text: `Akun ${s.username} dikembalikan` } }) },
+                  { label: 'Ganti password', onClick: () => setRs(s) },
+                  { label: 'Hapus akun', group: 'Hapus permanen', danger: true, onClick: async () => (await ask(`Hapus akun ${s.username}?`)) && run({ action: 'deleteStaff', id: s.id }, 'Akun dihapus') },
+                ]} />
               </span></td></tr>))}
           </tbody></table></div>
       )}

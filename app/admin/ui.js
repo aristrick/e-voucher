@@ -1,5 +1,6 @@
 'use client';
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { adm, holdLoop, post } from '@/lib/client';
 
 // Muat data dari /api/admin. Kalau gagal sebelum ada data, otomatis coba lagi tiap 3 detik.
@@ -35,10 +36,11 @@ export function UIProvider({ children }) {
   const [toasts, setToasts] = useState([]), [dlg, setDlg] = useState(null), [saving, setSaving] = useState(0);
   const begin = useCallback(() => setSaving((n) => n + 1), []), end = useCallback(() => setSaving((n) => Math.max(0, n - 1)), []);
   const dismiss = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), []);
-  const toast = useCallback((type, text) => {
+  // action (opsional): { label, onClick }, tombol di dalam toast (mis. Batalkan). Toast dengan tombol tampil lebih lama.
+  const toast = useCallback((type, text, action) => {
     const id = ++seq;
-    setToasts((t) => [...t.slice(-3), { id, type, text }]);
-    setTimeout(() => dismiss(id), type === 'err' ? 6500 : 3500);
+    setToasts((t) => [...t.slice(-3), { id, type, text, action }]);
+    setTimeout(() => dismiss(id), action ? 7000 : type === 'err' ? 6500 : 3500);
   }, [dismiss]);
   const ask = useCallback((message, o = {}) => new Promise((res) => setDlg({ kind: 'confirm', message, ...o, res })), []);
   const askText = useCallback((message, o = {}) => new Promise((res) => setDlg({ kind: 'prompt', message, ...o, res })), []);
@@ -50,6 +52,7 @@ export function UIProvider({ children }) {
         {toasts.map((t) => (
           <div key={t.id} className={'toast-item ' + t.type} role={t.type === 'err' ? 'alert' : 'status'} onClick={() => dismiss(t.id)}>
             <span className="ti">{t.type === 'err' ? '✕' : '✓'}</span><span>{t.text}</span>
+            {t.action && <button type="button" className="btn sm w tact" onClick={(e) => { e.stopPropagation(); dismiss(t.id); t.action.onClick(); }}>{t.action.label}</button>}
           </div>))}
       </div>
       {dlg && <Dialog d={dlg} close={close} />}
@@ -70,15 +73,16 @@ export function Splash({ text = 'Menyimpan perubahan' }) {
 }
 const Saving = () => <Splash />;
 function Dialog({ d, close }) {
-  const [v, setV] = useState(d.value || ''), ok = useRef(null);
+  const [v, setV] = useState(d.value || ''), ok = useRef(null), no = useRef(null);
   const prompt = d.kind === 'prompt';
   const cancel = () => close(prompt ? null : false), yes = () => close(prompt ? v : true);
   useEffect(() => {
     const k = (e) => { if (e.key === 'Escape') cancel(); };
     document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k);
   });
-  useEffect(() => { if (!prompt) ok.current?.focus(); }, [prompt]);
   const danger = d.danger ?? /^Hapus/i.test(d.message);
+  // dialog berbahaya: fokus awal di Batal, jadi menekan Enter tidak langsung menghapus
+  useEffect(() => { if (!prompt) (danger ? no : ok).current?.focus(); }, [prompt, danger]);
   return (
     <div className="pop dlg" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
       <div className="pop-box modal" role="alertdialog" aria-modal="true" aria-label={d.title || 'Konfirmasi'} style={{ maxWidth: 440 }}>
@@ -87,7 +91,7 @@ function Dialog({ d, close }) {
         <p style={{ margin: '0 0 14px' }}>{d.message}</p>
         {prompt && <input autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && v.trim() && yes()} />}
         <div className="gap" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
-          <button className="btn w" onClick={cancel}>Batal</button>
+          <button ref={no} className="btn w" onClick={cancel}>Batal</button>
           <button ref={ok} className={'btn ' + (danger ? 'r' : 'g')} disabled={prompt && !v.trim()} onClick={yes}>{d.okText || (prompt ? 'Simpan' : danger ? 'Ya, hapus' : 'Lanjutkan')}</button>
         </div>
       </div>
@@ -100,10 +104,15 @@ const NoMsg = () => null;
 export function useAct(after) {
   const { toast, begin, end } = useUI();
   const setMsg = (m) => { if (m) toast(m.ok ? 'ok' : 'err', m.t); };
-  const run = async (body, okText) => {
-    const t0 = Date.now(); begin();
-    let r; try { r = await adm(body); await holdLoop(t0); } finally { end(); }
-    if (r.ok) { if (okText) toast('ok', okText); await after?.(r); } else toast('err', r.error || 'Terjadi kesalahan');
+  // opt.quiet: tanpa layar "Menyimpan perubahan" (untuk aksi cepat satu baris, hasilnya cukup lewat notifikasi)
+  // opt.undo: { body, text, label }, notifikasi berhasil memuat tombol Batalkan yang menjalankan body itu
+  const run = async (body, okText, opt = {}) => {
+    const t0 = Date.now(); if (!opt.quiet) begin();
+    let r; try { r = await adm(body); if (!opt.quiet) await holdLoop(t0); } finally { if (!opt.quiet) end(); }
+    if (r.ok) {
+      if (okText) toast('ok', okText, opt.undo ? { label: opt.undo.label || 'Batalkan', onClick: () => run(opt.undo.body, opt.undo.text || 'Dibatalkan', { quiet: true }) } : undefined);
+      await after?.(r);
+    } else toast('err', r.error || 'Terjadi kesalahan');
     return r;
   };
   return { run, Msg: NoMsg, setMsg };
@@ -199,3 +208,58 @@ export const Title = ({ children, right }) => {
     </div>
   );
 };
+
+
+// Menu aksi untuk satu baris tabel: satu tombol "Aksi" yang membuka daftar pilihan. Menu dirender di body (tidak terpotong tabel),
+// menyesuaikan posisi supaya tidak keluar layar, dan bisa dipakai dengan keyboard (panah atas/bawah, Enter, Esc).
+// items: [{ label, hint, danger, onClick }]; item yang false/null dilewati. Item danger dipisah garis di bagian bawah.
+export function RowMenu({ title, items, label = 'Aksi' }) {
+  const [open, setOpen] = useState(false), [pos, setPos] = useState(null);
+  const btn = useRef(null), box = useRef(null);
+  const list = (items || []).filter(Boolean);
+  useLayoutEffect(() => {
+    if (!open) { setPos(null); return; }
+    const r = btn.current.getBoundingClientRect(), m = box.current.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const left = Math.min(Math.max(8, r.right - m.width), Math.max(8, vw - m.width - 8));
+    let top = r.bottom + 6;
+    if (top + m.height > vh - 8) top = Math.max(8, r.top - m.height - 6);
+    setPos({ left, top });
+  }, [open]);
+  // fokus ke menu, bukan item pertama: tidak ada item yang tampak terpilih sebelum benar-benar disentuh atau dipilih dengan panah
+  useEffect(() => { if (pos) box.current?.focus(); }, [pos]);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const down = (e) => { if (!box.current?.contains(e.target) && !btn.current?.contains(e.target)) close(); };
+    const scroll = (e) => { if (!box.current?.contains(e.target)) close(); };
+    const key = (e) => {
+      if (e.key === 'Escape') { close(); btn.current?.focus(); return; }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const all = [...(box.current?.querySelectorAll('.rm-i') || [])]; if (!all.length) return;
+      e.preventDefault();
+      const i = all.indexOf(document.activeElement), next = e.key === 'ArrowDown' ? (i + 1) % all.length : (i <= 0 ? all.length - 1 : i - 1);
+      all[next].focus();
+    };
+    document.addEventListener('mousedown', down); document.addEventListener('keydown', key);
+    window.addEventListener('scroll', scroll, true); window.addEventListener('resize', close);
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); window.removeEventListener('scroll', scroll, true); window.removeEventListener('resize', close); };
+  }, [open]);
+  if (!list.length) return null;
+  return (
+    <>
+      <button ref={btn} type="button" className={'btn sm ' + (open ? 'sel' : 'w')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{label}<i className="rm-car" aria-hidden="true" /></button>
+      {open && createPortal(
+        <div ref={box} tabIndex={-1} className="rm" role="menu" aria-label={title ? 'Aksi ' + title : 'Aksi'} style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: 'hidden' }}>
+          {title && <div className="rm-h">{title}</div>}
+          {list.map((it, i) => (
+            <Fragment key={i}>
+              {it.group
+                ? <div className={'rm-g ' + (it.danger ? 'danger' : 'warn')} role="presentation">{it.group}</div>
+                : i > 0 && (it.sep || (it.danger && !list[i - 1].danger)) && <div className="rm-sep" />}
+              <button type="button" role="menuitem" className={'rm-i' + (it.danger ? ' danger' : it.warn ? ' warn' : '')} onClick={() => { setOpen(false); it.onClick(); }}>{it.label}{it.hint && <small>{it.hint}</small>}</button>
+            </Fragment>))}
+        </div>, document.body)}
+    </>
+  );
+}

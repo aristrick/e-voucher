@@ -52,20 +52,25 @@ const H = {
   // ---------- ringkasan ----------
   async overview() {
     await probe();
-    const [total, hadir, aktif, wa, winners] = await Promise.all([
+    const ti = await tiReady();
+    const [total, hadir, aktifSemua, wa, winners, tidakIkut, aktifIkut] = await Promise.all([
       n(head('employees')),
       n(head('employees').not('checked_in_at', 'is', null)),
       n(head('employees').not('pass_hash', 'is', null)),
       n(head('employees').not('wa_sent_at', 'is', null)),
       n(head('draws').neq('status', 'forfeited')),
+      ti ? n(head('employees').not('tidak_ikut_at', 'is', null)) : 0,
+      ti ? n(head('employees').not('pass_hash', 'is', null).is('tidak_ikut_at', null)) : 0,
     ]);
+    // aktivasi hanya dihitung dari peserta yang ikut; yang sudah menyatakan tidak ikut dihitung terpisah
+    const aktif = ti ? aktifIkut : aktifSemua;
     const cps = must(await db.from('coupon_types').select('id,nama').order('urutan').order('id')).data;
     const used = await Promise.all(cps.map((c) => n(head('redemptions').eq('coupon_type_id', c.id))));
     const recent = must(await db.from('employees').select('nama,nik,cabang,divisi,checked_in_at')
       .not('checked_in_at', 'is', null).order('checked_in_at', { ascending: false }).limit(8)).data;
     let activity = [];
     try { const r = await db.from('activity_log').select('id,created_at,actor,kategori,ringkas,ok').order('created_at', { ascending: false }).limit(10); if (!r.error) activity = r.data || []; } catch {}
-    return { total, hadir, aktif, wa, winners, coupons: cps.map((c, i) => ({ ...c, used: used[i] })), recent, activity };
+    return { total, hadir, aktif, wa, winners, tidak_ikut: tidakIkut, ikut: total - tidakIkut, ti_ready: ti, coupons: cps.map((c, i) => ({ ...c, used: used[i] })), recent, activity };
   },
 
   // ---------- peserta ----------

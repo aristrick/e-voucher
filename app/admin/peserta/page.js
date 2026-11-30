@@ -61,6 +61,8 @@ export default function Peserta() {
   };
   const fset = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
+  const qs = q.trim().toLowerCase();
+  const tiRows = !td ? [] : td.rows.filter((e) => !qs || [e.nama, e.nik, e.divisi, e.cabang, e.tidak_ikut_ket].some((x) => String(x || '').toLowerCase().includes(qs)));
   const saveTi = async () => {
     const r = await run({ action: 'setTidakIkut', nik: ti.e.nik, tidak_ikut: true, ket: ti.ket }, `${ti.e.nama} ditandai tidak ikut`);
     if (r.ok) setTi(null);
@@ -83,13 +85,14 @@ export default function Peserta() {
       {(terr || (td && td.rows.length > 0)) && (
         <div className="card">
           <div className="row">
-            <div><h2 style={{ margin: 0 }}>Peserta tidak ikut</h2>{td && <span className="chip no">{td.rows.length} orang</span>}</div>
+            <div><h2 style={{ margin: 0 }}>Peserta tidak ikut</h2>{td && <span className="chip no">{td.rows.length} orang</span>}{td && qs && <span className="mute"> · {tiRows.length} cocok dengan pencarian</span>}</div>
             {td?.rows.length > 0 && <button className="btn sm w" onClick={() => setTiOpen(!tiOpen)}>{tiOpen ? 'Sembunyikan' : 'Tampilkan'}</button>}
           </div>
           {terr && !td && <div className="err" style={{ marginTop: 8 }}>{terr}</div>}
-          {td && tiOpen && <div className="tw" style={{ maxHeight: 320, overflow: 'auto', marginTop: 10 }}><table className="rt">
+          {td && tiOpen && tiRows.length === 0 && <div className="mute" style={{ marginTop: 8 }}>Tidak ada yang cocok dengan pencarian.</div>}
+          {td && tiOpen && tiRows.length > 0 && <div className="tw" style={{ maxHeight: 320, overflow: 'auto', marginTop: 10 }}><table className="rt">
             <thead><tr><th>Nama</th><th>NIK</th><th>Divisi / Cabang</th><th>Alasan</th><th>Dicatat</th><th className="act">Aksi</th></tr></thead>
-            <tbody>{td.rows.map((e) => (
+            <tbody>{tiRows.map((e) => (
               <tr key={e.id}>
                 <td className="nm"><b>{e.nama}</b>{e.checked_in_at && <span className="sub">Sudah check-in</span>}</td>
                 <td className="nw mono" data-label="NIK">{e.nik}</td>
@@ -102,7 +105,7 @@ export default function Peserta() {
         </div>)}
       {!d ? <Loading err={err} cols={8} rows={10} /> : <>
         {err && <div className="err">{err}</div>}
-        {d.rows.length === 0 ? <div className="card empty">{qq || status ? 'Tidak ada peserta yang cocok.' : 'Belum ada peserta. Klik Tambah peserta, atau Import Excel untuk banyak sekaligus.'}</div> : (
+        {d.rows.length === 0 ? <div className="card empty">{qq || status ? (d.tidak_ikut_total && status !== 'tidakikut' ? 'Tidak ada peserta yang cocok. Peserta yang tidak ikut ada di daftar tersendiri.' : 'Tidak ada peserta yang cocok.') : 'Belum ada peserta. Klik Tambah peserta, atau Import Excel untuk banyak sekaligus.'}</div> : (
           <div className={'tw stick' + (loading ? ' busy' : '')}><table className="rt">
             <thead><tr><th>Nama</th><th>NIK</th><th>Divisi</th><th>Cabang</th><th>Check-in</th><th>Kupon</th><th>Akun</th><th className="act">Aksi</th></tr></thead>
             <tbody>{d.rows.map((e) => (

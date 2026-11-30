@@ -96,7 +96,9 @@ const H = {
     if (b.status === 'belum') q = q.is('checked_in_at', null);
     if (b.status === 'aktif') q = q.not('pass_hash', 'is', null);
     if (b.status === 'nonaktif') q = q.is('pass_hash', null);
+    // yang sudah menyatakan tidak ikut punya daftar sendiri: tidak ikut tercampur di Semua, Check-in, Aktivasi, dan hasil pencarian
     if (b.status === 'tidakikut') { if (!ti) throw new Error(TI_MSG); q = q.not('tidak_ikut_at', 'is', null); }
+    else if (ti) q = q.is('tidak_ikut_at', null);
     const r = must(await q.order('nama').order('nik').range(from, from + size - 1));
     const ids = r.data.map((e) => e.id);
     const red = ids.length ? must(await db.from('redemptions').select('employee_id,coupon_type_id,created_at,coupon_types(nama)').in('employee_id', ids).order('created_at')).data : [];

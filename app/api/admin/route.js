@@ -27,6 +27,15 @@ const probe = async () => {
   if (a.error || b.error) throw new Error(MIGRATE_MSG);
   ready = true;
 };
+// Kolom "tidak ikut" (migration-v15.sql). Dicek terpisah supaya halaman lain tetap jalan kalau migration belum dijalankan.
+const TI_MSG = 'Kolom "tidak ikut" belum dibuat. Buka Supabase > SQL Editor, jalankan supabase/migration-v15.sql, lalu muat ulang halaman ini.';
+let tiOk = false;
+const tiReady = async () => {
+  if (tiOk) return true;
+  const r = await db.from('employees').select('tidak_ikut_at,tidak_ikut_ket').limit(1);
+  if (r.error) return false;
+  return (tiOk = true);
+};
 const head = (t) => db.from(t).select('*', { count: 'exact', head: true });
 const n = async (q) => must(await q).count || 0;
 const clean = (s) => String(s ?? '').trim();
@@ -79,6 +88,7 @@ const H = {
     await probe();
     const size = Math.min(Math.max(Number(b.size) || 20, 5), 100);
     const page = Math.max(Number(b.page) || 1, 1), from = (page - 1) * size;
+    const ti = await tiReady();
     let q = db.from('employees').select('id,nik,nama,cabang,divisi,hp,checked_in_at,pass_hash,max_hadiah', { count: 'exact' });
     const s = like(b.q);
     if (s) q = q.or(`nama.ilike.%${s}%,nik.ilike.%${s}%,cabang.ilike.%${s}%,divisi.ilike.%${s}%`);
@@ -86,13 +96,17 @@ const H = {
     if (b.status === 'belum') q = q.is('checked_in_at', null);
     if (b.status === 'aktif') q = q.not('pass_hash', 'is', null);
     if (b.status === 'nonaktif') q = q.is('pass_hash', null);
+    if (b.status === 'tidakikut') { if (!ti) throw new Error(TI_MSG); q = q.not('tidak_ikut_at', 'is', null); }
     const r = must(await q.order('nama').order('nik').range(from, from + size - 1));
     const ids = r.data.map((e) => e.id);
     const red = ids.length ? must(await db.from('redemptions').select('employee_id,coupon_type_id,created_at,coupon_types(nama)').in('employee_id', ids).order('created_at')).data : [];
     const by = {}; red.forEach((x) => { (by[x.employee_id] ||= []).push({ id: x.coupon_type_id, nama: x.coupon_types?.nama, at: x.created_at }); });
     const dr = ids.length ? must(await db.from('draws').select('id,employee_id,status,drawn_at,prizes(nama)').in('employee_id', ids).order('drawn_at')).data : [];
     const un = {}; dr.forEach((x) => { (un[x.employee_id] ||= []).push({ id: x.id, nama: x.prizes?.nama, status: x.status, at: x.drawn_at }); });
-    return { rows: r.data.map(({ pass_hash, ...e }) => ({ ...e, aktif: !!pass_hash, kupon: by[e.id] || [], undian: un[e.id] || [] })), total: r.count || 0, page, size };
+    const tm = {};
+    if (ti && ids.length) must(await db.from('employees').select('id,tidak_ikut_at,tidak_ikut_ket').in('id', ids)).data.forEach((x) => { tm[x.id] = x; });
+    const tiTotal = ti ? await n(head('employees').not('tidak_ikut_at', 'is', null)) : 0;
+    return { rows: r.data.map(({ pass_hash, ...e }) => ({ ...e, aktif: !!pass_hash, tidak_ikut_at: tm[e.id]?.tidak_ikut_at || null, tidak_ikut_ket: tm[e.id]?.tidak_ikut_ket || null, kupon: by[e.id] || [], undian: un[e.id] || [] })), total: r.count || 0, page, size, ti_ready: ti, tidak_ikut_total: tiTotal };
   },
   async exportEmployees() {
     const coupons = must(await db.from('coupon_types').select('id,nama').order('urutan').order('id')).data;
@@ -137,6 +151,24 @@ const H = {
     if (!nama) throw new Error('Nama wajib diisi');
     const r = must(await db.from('employees').update({ nik, nama, cabang: clean(b.cabang) || null, divisi: clean(b.divisi) || null, max_hadiah: maxH(b.max_hadiah) }).eq('id', b.id).select('id'));
     if (!r.data.length) throw new Error('Peserta tidak ditemukan');
+    return {};
+  },
+  // daftar peserta yang sudah menyatakan tidak ikut
+  async tidakIkutList() {
+    if (!(await tiReady())) throw new Error(TI_MSG);
+    const rows = [];
+    for (let i = 0; ; i += 1000) {
+      const r = must(await db.from('employees').select('id,nik,nama,divisi,cabang,checked_in_at,tidak_ikut_at,tidak_ikut_ket').not('tidak_ikut_at', 'is', null).order('nama').range(i, i + 999)).data;
+      rows.push(...r); if (r.length < 1000) break;
+    }
+    return { rows };
+  },
+  // tandai peserta tidak ikut (tidak_ikut: true, alasan di ket) atau batalkan tandanya (tidak_ikut: false)
+  async setTidakIkut(b) {
+    if (!(await tiReady())) throw new Error(TI_MSG);
+    const on = b.tidak_ikut !== false;
+    const r = must(await db.from('employees').update({ tidak_ikut_at: on ? iso() : null, tidak_ikut_ket: on ? clean(b.ket).slice(0, 200) || null : null }).eq('nik', clean(b.nik)).select('id'));
+    if (!r.data.length) throw new Error('NIK tidak ditemukan');
     return {};
   },
   // check-in manual oleh admin (sama seperti scan panitia, waktunya dicatat)
@@ -299,15 +331,17 @@ const H = {
       people.push(...r); if (r.length < 1000) break;
     }
     // peserta yang belum dibagi kamar
-    const belum = [];
+    const belum = [], ti = await tiReady();
     for (let i = 0; ; i += 1000) {
-      const r = rm(await db.from('employees').select('id,nik,nama,divisi,cabang').is('room_id', null).order('nama').range(i, i + 999)).data;
+      let bq = db.from('employees').select('id,nik,nama,divisi,cabang').is('room_id', null);
+      if (ti) bq = bq.is('tidak_ikut_at', null);   // yang sudah menyatakan tidak ikut tidak perlu kamar
+      const r = rm(await bq.order('nama').range(i, i + 999)).data;
       belum.push(...r); if (r.length < 1000) break;
     }
     const by = {}; people.forEach((p) => { (by[p.room_id] ||= []).push({ id: p.id, nik: p.nik, nama: p.nama, divisi: p.divisi, cabang: p.cabang }); });
     // dibaca langsung (tanpa cache) supaya status tombol selalu sama dengan database
     const [en, total] = await Promise.all([db.from('settings').select('value').eq('key', 'room_enabled').maybeSingle(), n(head('employees'))]);
-    return { enabled: en.data?.value === '1', total, assigned: people.length, belum, rooms: list.map((r) => ({ ...r, penghuni: by[r.id] || [] })) };
+    return { enabled: en.data?.value === '1', total, assigned: people.length, belum, tidak_ikut_tanpa_kamar: ti ? await n(head('employees').is('room_id', null).not('tidak_ikut_at', 'is', null)) : 0, rooms: list.map((r) => ({ ...r, penghuni: by[r.id] || [] })) };
   },
   async setRoomEnabled(b) { must(await db.from('settings').upsert({ key: 'room_enabled', value: b.open ? '1' : '0' }, { onConflict: 'key' })); roomEnabledNow(!!b.open); return {}; },
   async addRoom(b) {
@@ -335,7 +369,7 @@ const H = {
     let q = db.from('employees').select('id,nik,nama,divisi,cabang,room_id');
     const s = like(b.q);
     if (s) q = q.or(`nama.ilike.%${s}%,nik.ilike.%${s}%,cabang.ilike.%${s}%,divisi.ilike.%${s}%`);
-    if (b.belum) q = q.is('room_id', null);
+    if (b.belum) { q = q.is('room_id', null); if (await tiReady()) q = q.is('tidak_ikut_at', null); }
     const r = rm(await q.order('nama').order('nik').limit(60)).data;
     const rid = Number(b.room_id);
     return { rows: r.filter((e) => e.room_id !== rid).slice(0, 40) };
@@ -507,6 +541,7 @@ const nm = (c) => c.emp?.nama || c.nik || 'peserta';
 const LOGS = {
   checkinManual: ['checkin', (b, r, c) => `Check-in manual ${nm(c)}`],
   addEmployee: ['peserta', (b) => `Menambah peserta ${clean(b.nama)} (NIK ${clean(b.nik)})`],
+  setTidakIkut: ['peserta', (b, r, c) => (b.tidak_ikut === false ? `Membatalkan tanda tidak ikut ${nm(c)}` : `Menandai ${nm(c)} tidak ikut` + (clean(b.ket) ? ` (${clean(b.ket).slice(0, 80)})` : ''))],
   updateEmployee: ['peserta', (b) => `Mengubah data peserta ${clean(b.nama)} (NIK ${clean(b.nik)})`],
   deleteEmployee: ['peserta', (b, r, c) => `Menghapus peserta ${nm(c)}`],
   resetKupon: ['peserta', (b, r, c) => `Reset kupon ${nm(c)}` + (b.kupon_nama ? ` (${String(b.kupon_nama).slice(0, 40)})` : ' (semua kupon)') + `: ${r.removed} catatan dihapus`],

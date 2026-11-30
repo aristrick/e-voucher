@@ -77,7 +77,7 @@ export default function Kamar() {
         <div className="stats">
           <div className="card purple"><div className="stat">{d.rooms.length}</div>Kamar</div>
           <div className="card ok"><div className="stat">{d.assigned}</div>Peserta sudah dapat kamar</div>
-          <div className="card yellow"><div className="stat">{Math.max(d.total - d.assigned, 0)}</div>Peserta belum dapat kamar</div>
+          <div className="card yellow"><div className="stat">{(d.belum || []).length}</div>Peserta belum dapat kamar</div>
           <div className="card blue"><div className="stat">{d.rooms.filter((r) => r.key_taken_at).length}<span className="mute"> / {d.rooms.filter((r) => r.penghuni.length).length}</span></div>Kunci sudah diambil</div>
           <div className="card ok"><div className="stat">{d.rooms.filter((r) => r.key_returned_at).length}<span className="mute"> / {d.rooms.filter((r) => r.key_taken_at).length}</span></div>Kunci sudah dikembalikan</div>
         </div>
@@ -115,6 +115,7 @@ export default function Kamar() {
             <div><h2 style={{ margin: 0 }}>Belum dapat kamar</h2><span className={'chip' + ((d.belum || []).length ? ' warn' : '')}>{(d.belum || []).length} peserta</span></div>
             {(d.belum || []).length > 0 && <button className="btn sm w" onClick={() => setBopen(!bopen)}>{bopen ? 'Sembunyikan' : 'Tampilkan'}</button>}
           </div>
+          {d.tidak_ikut_tanpa_kamar > 0 && <p className="mute" style={{ margin: '8px 0 0' }}>{d.tidak_ikut_tanpa_kamar} peserta yang sudah menyatakan tidak ikut tidak dihitung di daftar ini.</p>}
           {(d.belum || []).length === 0 ? <p className="mute" style={{ marginBottom: 0 }}>Semua peserta sudah dapat kamar.</p> : bopen && <>
             <div className="toolbar" style={{ marginTop: 10 }}><input aria-label="Cari peserta yang belum dapat kamar" placeholder="Cari nama, NIK, divisi, atau cabang" value={bq} onChange={(e) => setBq(e.target.value)} /></div>
             {belum.length === 0 ? <div className="mute">Tidak ada peserta yang cocok.</div> : (

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLoad, useAct, Modal, Pager, Loading, Busy, Title, useUI } from '../ui';
 import { adm, fmtFull, fmtDateTime, fmtTime } from '@/lib/client';
 
-const FILTERS = [['', 'Semua'], ['hadir', 'Sudah check-in'], ['belum', 'Belum check-in'], ['aktif', 'Sudah aktivasi'], ['nonaktif', 'Belum aktivasi']];
+const FILTERS = [['', 'Semua'], ['hadir', 'Sudah check-in'], ['belum', 'Belum check-in'], ['aktif', 'Sudah aktivasi'], ['nonaktif', 'Belum aktivasi'], ['tidakikut', 'Tidak ikut']];
 const SIZE = 50;
 const EMPTY = { id: null, nik: '', nama: '', divisi: '', cabang: '', max_hadiah: '' };
 
@@ -11,8 +11,9 @@ export default function Peserta() {
   const { ask, askText } = useUI();
   const [q, setQ] = useState(''), [qq, setQq] = useState(''), [status, setStatus] = useState(''), [page, setPage] = useState(1);
   const [imp, setImp] = useState(false), [rows, setRows] = useState([]), [fname, setFname] = useState(''), [ferr, setFerr] = useState('');
-  const [form, setForm] = useState(null), [busy, setBusy] = useState(false), [rs, setRs] = useState(null), [kp, setKp] = useState(null);
+  const [ti, setTi] = useState(null), [tiOpen, setTiOpen] = useState(true), [form, setForm] = useState(null), [busy, setBusy] = useState(false), [rs, setRs] = useState(null), [kp, setKp] = useState(null);
   const { data: cd } = useLoad({ action: 'coupons' });
+  const { data: td, err: terr, reload: treload } = useLoad({ action: 'tidakIkutList' });
   useEffect(() => { const t = setTimeout(() => { setQq(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
   const { data: d, err, reload, loading } = useLoad({ action: 'employees', q: qq, status, page, size: SIZE });
   // Data peserta di jendela Reset/Kupon diambil ulang per peserta (bukan dari daftar). Dulu, jika peserta hilang dari daftar karena filter
@@ -25,7 +26,7 @@ export default function Peserta() {
     const r = await adm({ action: 'employee', id });
     if (r.ok && openId.current === id) setOne(r.row);
   };
-  const { run, Msg, setMsg } = useAct(() => Promise.all([reload(true), refreshOne()]));
+  const { run, Msg, setMsg } = useAct(() => Promise.all([reload(true), refreshOne(), treload(true)]));
 
   const closeImp = () => { setImp(false); setRows([]); setFname(''); setFerr(''); };
   const onFile = async (e) => {
@@ -60,6 +61,12 @@ export default function Peserta() {
   };
   const fset = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
+  const saveTi = async () => {
+    const r = await run({ action: 'setTidakIkut', nik: ti.e.nik, tidak_ikut: true, ket: ti.ket }, `${ti.e.nama} ditandai tidak ikut`);
+    if (r.ok) setTi(null);
+  };
+  const undoTi = async (e) => (await ask(`Batalkan tanda tidak ikut untuk ${e.nama}? Peserta kembali dihitung sebagai peserta yang ikut.`, { title: 'Batalkan tidak ikut?', okText: 'Ya, batalkan', danger: false })) && run({ action: 'setTidakIkut', nik: e.nik, tidak_ikut: false }, `${e.nama} kembali ikut`);
+
   return (
     <>
       <Busy on={loading && !!d} />
@@ -69,10 +76,30 @@ export default function Peserta() {
         <div className="toolbar">
           <input aria-label="Cari peserta" placeholder="Cari nama, NIK, divisi, atau cabang" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="filters">
-            {FILTERS.map(([v, l]) => <button key={v} className={'btn sm ' + (status === v ? 'sel' : 'w')} onClick={() => { setStatus(v); setPage(1); }}>{l}</button>)}
+            {FILTERS.map(([v, l]) => <button key={v} className={'btn sm ' + (status === v ? 'sel' : 'w')} onClick={() => { setStatus(v); setPage(1); }}>{l}{v === 'tidakikut' && d?.tidak_ikut_total ? ` (${d.tidak_ikut_total})` : ''}</button>)}
           </div>
         </div>
       </div>
+      {(terr || (td && td.rows.length > 0)) && (
+        <div className="card">
+          <div className="row">
+            <div><h2 style={{ margin: 0 }}>Peserta tidak ikut</h2>{td && <span className="chip no">{td.rows.length} orang</span>}</div>
+            {td?.rows.length > 0 && <button className="btn sm w" onClick={() => setTiOpen(!tiOpen)}>{tiOpen ? 'Sembunyikan' : 'Tampilkan'}</button>}
+          </div>
+          {terr && !td && <div className="err" style={{ marginTop: 8 }}>{terr}</div>}
+          {td && tiOpen && <div className="tw" style={{ maxHeight: 320, overflow: 'auto', marginTop: 10 }}><table className="rt">
+            <thead><tr><th>Nama</th><th>NIK</th><th>Divisi / Cabang</th><th>Alasan</th><th>Dicatat</th><th className="act">Aksi</th></tr></thead>
+            <tbody>{td.rows.map((e) => (
+              <tr key={e.id}>
+                <td className="nm"><b>{e.nama}</b>{e.checked_in_at && <span className="sub">Sudah check-in</span>}</td>
+                <td className="nw mono" data-label="NIK">{e.nik}</td>
+                <td data-label="Divisi / Cabang">{[e.divisi, e.cabang].filter(Boolean).join(' · ') || <span className="dim">-</span>}</td>
+                <td data-label="Alasan">{e.tidak_ikut_ket || <span className="dim">-</span>}</td>
+                <td className="nw" data-label="Dicatat">{fmtDateTime(e.tidak_ikut_at)}</td>
+                <td className="act"><span className="acts"><button className="btn sm w" onClick={() => undoTi(e)}>Batalkan</button></span></td>
+              </tr>))}
+            </tbody></table></div>}
+        </div>)}
       {!d ? <Loading err={err} cols={8} rows={10} /> : <>
         {err && <div className="err">{err}</div>}
         {d.rows.length === 0 ? <div className="card empty">{qq || status ? 'Tidak ada peserta yang cocok.' : 'Belum ada peserta. Klik Tambah peserta, atau Import Excel untuk banyak sekaligus.'}</div> : (
@@ -80,7 +107,7 @@ export default function Peserta() {
             <thead><tr><th>Nama</th><th>NIK</th><th>Divisi</th><th>Cabang</th><th>Check-in</th><th>Kupon</th><th>Akun</th><th className="act">Aksi</th></tr></thead>
             <tbody>{d.rows.map((e) => (
               <tr key={e.id}>
-                <td className="nm"><b>{e.nama}</b>{e.max_hadiah ? <span className="sub">Jatah hadiah: {e.max_hadiah}</span> : null}</td>
+                <td className="nm"><b>{e.nama}</b>{e.tidak_ikut_at ? <span className="chip no" style={{ marginTop: 4 }} title={e.tidak_ikut_ket || ''}>Tidak ikut</span> : null}{e.tidak_ikut_ket ? <span className="sub">{e.tidak_ikut_ket}</span> : null}{e.max_hadiah ? <span className="sub">Jatah hadiah: {e.max_hadiah}</span> : null}</td>
                 <td className="nw mono" data-label="NIK">{e.nik}</td>
                 <td className="nw" data-label="Divisi">{e.divisi || '-'}</td>
                 <td className="nw" data-label="Cabang">{e.cabang || '-'}</td>
@@ -95,6 +122,9 @@ export default function Peserta() {
                 <td className="act"><span className="acts">
                   {!e.checked_in_at && <button className="btn sm g" onClick={async () => (await ask(`Check-in manual untuk ${e.nama}? Waktu check-in dicatat sekarang.`, { title: 'Check-in manual', okText: 'Check-in' })) && run({ action: 'checkinManual', nik: e.nik }, `${e.nama} berhasil check-in`)}>Check-in</button>}
                   {(e.checked_in_at || e.kupon.length > 0) && <button className="btn sm b" onClick={() => { setMsg(null); setKp(e); }}>Kupon</button>}
+                  {d.ti_ready && (e.tidak_ikut_at
+                    ? <button className="btn sm w" onClick={() => undoTi(e)}>Ikut lagi</button>
+                    : <button className="btn sm w" onClick={() => setTi({ e, ket: '' })}>Tidak ikut</button>)}
                   <button className="btn sm y" onClick={() => { setMsg(null); setForm({ id: e.id, nik: e.nik, nama: e.nama, divisi: e.divisi || '', cabang: e.cabang || '', max_hadiah: e.max_hadiah || '' }); }}>Ubah</button>
                   {(e.aktif || e.checked_in_at || e.kupon.length > 0 || e.undian.length > 0) && <button className="btn sm w" onClick={() => setRs(e)}>Reset</button>}
                   <button className="btn sm r" onClick={async () => (await ask(`Hapus ${e.nama}? Riwayat kupon dan undian peserta ini ikut terhapus.`)) && run({ action: 'deleteEmployee', nik: e.nik }, 'Peserta dihapus')}>Hapus</button>
@@ -166,6 +196,13 @@ export default function Peserta() {
           </>}
         </Modal>;
       })()}
+
+      {ti && <Modal title={'Tandai tidak ikut: ' + ti.e.nama} onClose={() => setTi(null)}>
+        <p className="mute" style={{ marginTop: 0 }}>{ti.e.nama} ({ti.e.nik}) akan ditandai sudah menyatakan tidak ikut dan masuk ke daftar Peserta tidak ikut. Data peserta, kupon, dan kamar tidak dihapus. Tanda ini bisa dibatalkan kapan saja.</p>
+        <label className="lbl" htmlFor="ti-ket">Alasan (opsional)</label>
+        <input id="ti-ket" maxLength={200} placeholder="Contoh: sakit, cuti, dinas luar" value={ti.ket} onChange={(e) => setTi({ ...ti, ket: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && saveTi()} autoFocus />
+        <button className="btn block" style={{ marginTop: 12 }} onClick={saveTi}>Tandai tidak ikut</button>
+      </Modal>}
 
       {form && <Modal title={form.id ? 'Ubah peserta' : 'Tambah peserta'} onClose={() => setForm(null)}>
         <div className="form2"><div><label className="lbl" htmlFor="f-nik">NIK</label><input id="f-nik" inputMode="numeric" placeholder="20190342" value={form.nik} onChange={fset('nik')} /></div>

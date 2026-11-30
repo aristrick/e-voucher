@@ -96,9 +96,10 @@ export default function Peserta() {
     return [
       (e.checked_in_at || e.kupon.length > 0) && { label: 'Kupon', hint: 'Tukar atau ubah kupon peserta', onClick: () => { setMsg(null); setKp(e); } },
       { label: 'Ubah data', hint: 'Nama, NIK, divisi, cabang, jatah hadiah', onClick: () => { setMsg(null); setForm({ id: e.id, nik: e.nik, nama: e.nama, divisi: e.divisi || '', cabang: e.cabang || '', max_hadiah: e.max_hadiah || '' }); } },
+      // peserta yang sudah check-in pasti hadir, jadi tidak bisa ditandai tidak ikut (kecuali tanda lama perlu dibatalkan)
       d.ti_ready && (e.tidak_ikut_at
         ? { label: 'Ikut lagi', hint: 'Batalkan tanda tidak ikut', onClick: () => undoTi(e) }
-        : { label: 'Tandai tidak ikut', hint: 'Pindah ke daftar Peserta tidak ikut', onClick: () => setTi({ e, ket: '' }) }),
+        : !e.checked_in_at && { label: 'Tandai tidak ikut', hint: 'Pindah ke daftar Peserta tidak ikut', onClick: () => setTi({ e, ket: '' }) }),
       ...resets,
       { label: 'Hapus peserta', hint: 'Kupon dan undian peserta ikut terhapus', danger: true, group: 'Hapus permanen', onClick: async () => (await ask(`Hapus ${e.nama}? Riwayat kupon dan undian peserta ini ikut terhapus.`)) && run({ action: 'deleteEmployee', nik: e.nik }, 'Peserta dihapus') },
     ];

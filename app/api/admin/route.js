@@ -174,8 +174,14 @@ const H = {
   async setTidakIkut(b) {
     if (!(await tiReady())) throw new Error(TI_MSG);
     const on = b.tidak_ikut !== false;
-    const r = must(await db.from('employees').update({ tidak_ikut_at: on ? iso() : null, tidak_ikut_ket: on ? clean(b.ket).slice(0, 200) || null : null }).eq('nik', clean(b.nik)).select('id'));
-    if (!r.data.length) throw new Error('NIK tidak ditemukan');
+    let q = db.from('employees').update({ tidak_ikut_at: on ? iso() : null, tidak_ikut_ket: on ? clean(b.ket).slice(0, 200) || null : null }).eq('nik', clean(b.nik));
+    if (on) q = q.is('checked_in_at', null);   // yang sudah check-in pasti hadir, tidak bisa ditandai tidak ikut
+    const r = must(await q.select('id'));
+    if (!r.data.length) {
+      const e = on ? must(await db.from('employees').select('nama,checked_in_at').eq('nik', clean(b.nik)).maybeSingle()).data : null;
+      if (e?.checked_in_at) throw new Error(`${e.nama} sudah check-in, jadi tidak bisa ditandai tidak ikut`);
+      throw new Error('NIK tidak ditemukan');
+    }
     return {};
   },
   // check-in manual oleh admin (sama seperti scan panitia, waktunya dicatat)

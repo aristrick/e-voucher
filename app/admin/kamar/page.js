@@ -11,6 +11,7 @@ export default function Kamar() {
   const { data: d, err, reload, loading } = useLoad({ action: 'rooms' });
   const { run, setMsg } = useAct(() => reload(true));
   const [q, setQ] = useState(''), [form, setForm] = useState(null), [pid, setPid] = useState(null), [busy, setBusy] = useState(false);
+  const [bq, setBq] = useState(''), [bopen, setBopen] = useState(true);
   const [imp, setImp] = useState(false), [rows, setRows] = useState([]), [fname, setFname] = useState(''), [ferr, setFerr] = useState('');
 
   const toggle = async () => {
@@ -49,6 +50,9 @@ export default function Kamar() {
 
   const s = q.trim().toLowerCase();
   const list = !d ? [] : d.rooms.filter((r) => !s || [r.nomor, r.nama, r.catatan, ...r.penghuni.map((p) => p.nama)].some((x) => String(x || '').toLowerCase().includes(s)));
+
+  const bs = bq.trim().toLowerCase();
+  const belum = !d ? [] : (d.belum || []).filter((e) => !bs || [e.nama, e.nik, e.divisi, e.cabang].some((x) => String(x || '').toLowerCase().includes(bs)));
 
   return (
     <>
@@ -105,6 +109,20 @@ export default function Kamar() {
                 </tr>);
             })}</tbody></table></div>
         )}
+
+        <div className="card">
+          <div className="row">
+            <div><h2 style={{ margin: 0 }}>Belum dapat kamar</h2><span className={'chip' + ((d.belum || []).length ? ' warn' : '')}>{(d.belum || []).length} peserta</span></div>
+            {(d.belum || []).length > 0 && <button className="btn sm w" onClick={() => setBopen(!bopen)}>{bopen ? 'Sembunyikan' : 'Tampilkan'}</button>}
+          </div>
+          {(d.belum || []).length === 0 ? <p className="mute" style={{ marginBottom: 0 }}>Semua peserta sudah dapat kamar.</p> : bopen && <>
+            <div className="toolbar" style={{ marginTop: 10 }}><input aria-label="Cari peserta yang belum dapat kamar" placeholder="Cari nama, NIK, divisi, atau cabang" value={bq} onChange={(e) => setBq(e.target.value)} /></div>
+            {belum.length === 0 ? <div className="mute">Tidak ada peserta yang cocok.</div> : (
+              <div className="tw" style={{ maxHeight: 420, overflow: 'auto', marginTop: 8 }}><table className="rt">
+                <thead><tr><th>No</th><th>Nama</th><th>NIK</th><th>Divisi / Cabang</th></tr></thead>
+                <tbody>{belum.map((e, i) => <tr key={e.id}><td className="nw" data-label="No">{i + 1}</td><td className="nm"><b>{e.nama}</b></td><td data-label="NIK">{e.nik}</td><td data-label="Divisi / Cabang">{unit(e) || <span className="dim">-</span>}</td></tr>)}</tbody></table></div>)}
+          </>}
+        </div>
       </>}
 
       {pid && d && d.rooms.some((r) => r.id === pid) && <Penghuni id={pid} d={d} run={run} onClose={() => setPid(null)} />}

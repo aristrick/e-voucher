@@ -298,10 +298,16 @@ const H = {
       const r = rm(await db.from('employees').select('id,nik,nama,divisi,cabang,room_id').not('room_id', 'is', null).order('nama').range(i, i + 999)).data;
       people.push(...r); if (r.length < 1000) break;
     }
+    // peserta yang belum dibagi kamar
+    const belum = [];
+    for (let i = 0; ; i += 1000) {
+      const r = rm(await db.from('employees').select('id,nik,nama,divisi,cabang').is('room_id', null).order('nama').range(i, i + 999)).data;
+      belum.push(...r); if (r.length < 1000) break;
+    }
     const by = {}; people.forEach((p) => { (by[p.room_id] ||= []).push({ id: p.id, nik: p.nik, nama: p.nama, divisi: p.divisi, cabang: p.cabang }); });
     // dibaca langsung (tanpa cache) supaya status tombol selalu sama dengan database
     const [en, total] = await Promise.all([db.from('settings').select('value').eq('key', 'room_enabled').maybeSingle(), n(head('employees'))]);
-    return { enabled: en.data?.value === '1', total, assigned: people.length, rooms: list.map((r) => ({ ...r, penghuni: by[r.id] || [] })) };
+    return { enabled: en.data?.value === '1', total, assigned: people.length, belum, rooms: list.map((r) => ({ ...r, penghuni: by[r.id] || [] })) };
   },
   async setRoomEnabled(b) { must(await db.from('settings').upsert({ key: 'room_enabled', value: b.open ? '1' : '0' }, { onConflict: 'key' })); roomEnabledNow(!!b.open); return {}; },
   async addRoom(b) {

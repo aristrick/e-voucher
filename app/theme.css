@@ -356,7 +356,7 @@ input:focus,select:focus,textarea:focus{background-color:#FFFBD6}
 .t-when{margin-top:12px;padding-top:10px;background:repeating-linear-gradient(90deg,#000 0 6px,transparent 6px 12px) 0 0/100% 3px no-repeat;font-size:14px}
 .t-when b{font-family:'Pixelify Sans',system-ui,sans-serif;font-size:16px}
 .t-bot{padding:26px 18px 20px;text-align:center}
-.qr{background:#fff;padding:12px;width:fit-content;margin:0 auto;position:relative;--bw:3px}
+.qr{background:#fff;padding:16px;width:fit-content;margin:0 auto;position:relative;--bw:3px;color-scheme:only light;forced-color-adjust:none;filter:none}
 .qr svg{display:block;image-rendering:pixelated}
 .code{font-weight:700;font-size:22px;letter-spacing:3px;margin-top:12px}
 .t-bot .mute{margin-top:4px}
@@ -553,3 +553,9 @@ input:focus,select:focus,textarea:focus{background-color:#FFFBD6}
 .rm-g{margin-top:8px;padding:5px 14px;border-top:3px solid #000;border-bottom:2px solid #000;font-family:'Pixelify Sans','Space Grotesk',system-ui,sans-serif;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
 .rm-g.warn{background:var(--yellow)}
 .rm-g.danger{background:var(--red)}
+
+/* tema selalu terang: mode gelap perangkat tidak boleh mengubah warna halaman, terutama QR tiket */
+:root{color-scheme:only light}
+.qr,.qr *{forced-color-adjust:none;filter:none;mix-blend-mode:normal;opacity:1}
+.qr img,.qr canvas{display:block;background:#fff}
+.qr-tip{font-size:12px;margin-top:2px}

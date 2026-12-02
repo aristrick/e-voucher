@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import QrImg from './qrimg';
 import { post, fmtFull, unit, holdLoop } from '@/lib/client';
 import { useUI, Splash } from '@/app/admin/ui';
 import Confetti from './confetti';
@@ -158,9 +158,10 @@ export default function Home() {
           <div className="t-perf" aria-hidden="true" />
           <div className="t-sec dn">
             <div className="t-bot">
-              <div className="qr"><QRCodeSVG value={t.token} size={190} /></div>
+              <div className="qr"><QrImg key={t.token} value={t.token} size={190} label={`QR tiket ${t.nama}`} /></div>
               <div className="code">{t.kode}</div>
               <div className="mute">Tunjukkan QR ini ke panitia di pintu masuk dan di booth</div>
+              <div className="mute qr-tip">Kalau QR sulit dipindai, naikkan kecerahan layar ke maksimal.</div>
             </div>
           </div>
         </div>

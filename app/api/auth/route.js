@@ -1,69 +1,44 @@
-import { db, json, MIGRATE_MSG } from '@/lib/db';
-import { hash, check, sign, cookie, same, blocked, miss } from '@/lib/auth';
-export const dynamic = 'force-dynamic';
-const H = { 'Content-Type': 'application/json' };
-const ok = (o, extra = {}) => new Response(JSON.stringify({ ok: true, ...extra }), { headers: { ...H, 'Set-Cookie': cookie(sign(o)) } });
-const LOCKED = 'Terlalu banyak percobaan salah. Coba lagi 10 menit lagi atau minta panitia reset.';
-const isLocked = (r) => r?.locked_until && new Date(r.locked_until) > new Date();
-// 5 kali salah berturut-turut mengunci akun 10 menit
-const fail = (table, r) => {
-  const c = (r.fail_count || 0) + 1;
-  return db.from(table).update(c >= 5 ? { fail_count: 0, locked_until: new Date(Date.now() + 600000).toISOString() } : { fail_count: c }).eq('id', r.id);
-};
-const good = (table, r) => (r.fail_count || r.locked_until) ? db.from(table).update({ fail_count: 0, locked_until: null }).eq('id', r.id) : null;
-// nomor HP disamakan formatnya: 0812..., +62812..., 62812... dianggap sama
-const mask = (s) => String(s || '').split(/\s+/).filter(Boolean).map((w) => w[0] + '*'.repeat(Math.max(w.length - 1, 0))).join(' ');
-const phone = (v) => { let d = String(v || '').replace(/\D/g, ''); if (d.startsWith('62')) d = '0' + d.slice(2); else if (d && !d.startsWith('0')) d = '0' + d; return d; };
+import { cekPw, hashPw, adminEnv, samaAman } from '@/lib/auth';
+import { Gagal, buatUser, cariUserEmail, ubahPeran } from '@/lib/db';
+import { clearSession, setSession } from '@/lib/session';
+
+const ok = (x = {}) => Response.json({ ok: true, ...x });
+const gagal = (pesan, status = 400) => Response.json({ ok: false, pesan }, { status });
 
 export async function POST(req) {
-  if (!process.env.SESSION_SECRET) return json({ error: 'SESSION_SECRET belum diisi di Environment Variables' }, 500);
-  let b; try { b = await req.json(); } catch { return json({ error: 'Request tidak valid' }, 400); }
-  if (b.action === 'logout') return new Response('{"ok":true}', { headers: { ...H, 'Set-Cookie': cookie('', 0) } });
+  try {
+    const b = await req.json().catch(() => ({}));
+    if (b.aksi === 'keluar') { await clearSession(); return ok(); }
+    const email = String(b.email || '').trim().toLowerCase();
+    const pw = String(b.password || '');
+    const ae = adminEnv();
 
-  if (b.action === 'staff') {
-    const u = String(b.username || '').trim().toLowerCase(), p = String(b.password || '');
-    if (u === 'admin') {
-      const ip = 'admin:' + (req.headers.get('x-forwarded-for') || '').split(',')[0].trim();
-      if (blocked(ip)) return json({ error: LOCKED }, 429);
-      if (process.env.ADMIN_PIN && same(p, process.env.ADMIN_PIN)) return ok({ t: 'admin' }, { role: 'admin' });
-      miss(ip); return json({ error: 'Username atau password salah' }, 401);
+    if (b.aksi === 'daftar') {
+      const nama = String(b.nama || '').trim(), wa = String(b.wa || '').replace(/[\s-]/g, '');
+      if (nama.length < 3) return gagal('Isi nama lengkap (min. 3 huruf).');
+      if (!/^\S+@\S+\.\S+$/.test(email)) return gagal('Format email belum benar.');
+      if (!/^(\+?62|0)8[0-9]{8,12}$/.test(wa)) return gagal('Nomor WhatsApp tidak valid, contoh 081234567890.');
+      if (pw.length < 8) return gagal('Kata sandi minimal 8 karakter.');
+      if (ae.email && email === ae.email) return gagal('Email ini tidak bisa dipakai untuk mendaftar.');
+      const role = b.peran === 'sineas' ? 'sineas' : 'user';   // admin tidak bisa dibuat lewat pendaftaran
+      const u = await buatUser({ nama, email, wa, pass_hash: hashPw(pw), role });
+      await setSession(u); return ok({ peran: u.role });
     }
-    const { data: s, error: se } = await db.from('staff').select('id,pass_hash,aktif,fail_count,locked_until').eq('username', u).maybeSingle();
-    if (se) return json({ error: MIGRATE_MSG }, 500);
-    if (s && isLocked(s)) return json({ error: LOCKED }, 429);
-    if (!s || !s.aktif || !check(p, s.pass_hash)) { if (s) await fail('staff', s); return json({ error: 'Username atau password salah' }, 401); }
-    await good('staff', s);
-    return ok({ t: 'staff', id: s.id }, { role: 'staff' });
+
+    if (b.aksi === 'masuk') {
+      if (ae.email && ae.pw && email === ae.email && samaAman(pw, ae.pw)) {
+        let u = await cariUserEmail(email);
+        if (!u) u = await buatUser({ nama: 'Admin Gotik', email, wa: '', pass_hash: hashPw(pw), role: 'admin' });
+        else if (u.role !== 'admin') u = await ubahPeran(u.id, 'admin');
+        await setSession(u); return ok({ peran: 'admin' });
+      }
+      const u = await cariUserEmail(email);
+      if (!u || !cekPw(pw, u.pass_hash)) return gagal('Email atau kata sandi salah.', 401);
+      await setSession(u); return ok({ peran: u.role });
+    }
+    return gagal('Aksi tidak dikenal.');
+  } catch (e) {
+    if (e instanceof Gagal) return gagal(e.message);
+    console.error(e); return gagal('Terjadi kesalahan di server.', 500);
   }
-
-  const nik = String(b.nik || '').trim();
-  const { data: e, error: ee } = await db.from('employees').select('id,nama,hp,pass_hash,fail_count,locked_until').eq('nik', nik).maybeSingle();
-  if (ee) return json({ error: MIGRATE_MSG }, 500);
-
-  if (b.action === 'lookup') {
-    if (!e) return json({ error: 'NIK tidak ditemukan. Cek lagi atau hubungi panitia.' }, 404);
-    // saklar admin (settings.name_visible): '0' = nama disensor (A*** S*******), selain itu nama lengkap
-    const sv = await db.from('settings').select('value').eq('key', 'name_visible').maybeSingle();
-    const full = sv.data?.value !== '0';
-    return json({ ok: true, nama: full ? e.nama : mask(e.nama), activated: !!e.pass_hash, hp_required: !!e.hp });
-  }
-  if (e && isLocked(e)) return json({ error: LOCKED }, 429);
-
-  if (b.action === 'activate') {
-    if (!e) return json({ error: 'NIK tidak ditemukan' }, 404);
-    if (e.pass_hash) return json({ error: 'Tiket ini sudah diaktifkan. Silakan masuk, atau minta panitia reset password.' }, 409);
-    const hp = phone(b.hp);
-    if (hp.length < 9 || hp.length > 15) return json({ error: 'Nomor HP tidak valid. Contoh: 081234567890' }, 400);
-    if (String(b.password || '').length < 6) return json({ error: 'Password minimal 6 karakter' }, 400);
-    // nomor HP yang diisi saat membuat password menjadi acuan untuk login berikutnya
-    await db.from('employees').update({ hp, pass_hash: hash(String(b.password)), fail_count: 0, locked_until: null }).eq('id', e.id);
-    return ok({ t: 'peserta', id: e.id });
-  }
-
-  // setelah mendaftar, peserta cukup mengisi 4 angka terakhir nomor HP (nomor lengkap tetap diterima)
-  const dig = String(b.hp || '').replace(/\D/g, '');
-  const hpOk = !!e && (!e.hp || (dig.length === 4 ? phone(e.hp).endsWith(dig) : phone(b.hp) === phone(e.hp)));
-  if (!e || !hpOk || !check(String(b.password || ''), e.pass_hash)) { if (e) await fail('employees', e); return json({ error: 'NIK, 4 angka terakhir HP, atau password salah' }, 401); }
-  await good('employees', e);
-  return ok({ t: 'peserta', id: e.id });
 }

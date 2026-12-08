@@ -1,70 +1,50 @@
--- Tambahan untuk yang SUDAH menjalankan gotik-schema.sql versi sebelumnya (login + admin).
--- Aman dijalankan: hanya menambah kolom dan tabel baru, tidak menghapus atau mengubah data yang ada.
--- Film yang sudah ada otomatis berstatus 'disetujui' sehingga tetap tampil.
+-- Jalankan sekali di Supabase SQL Editor (setelah schema.sql, migration-login.sql, grants.sql)
 
--- ===== Pengajuan sineas =====
-alter table gotik_films add column if not exists owner_id uuid references gotik_users(id) on delete set null;
-alter table gotik_films add column if not exists status text not null default 'disetujui';
-alter table gotik_films add column if not exists alasan_tolak text;
-do $$ begin
-  if not exists (select 1 from pg_constraint where conname = 'gotik_films_status_check') then
-    alter table gotik_films add constraint gotik_films_status_check check (status in ('menunggu','disetujui','ditolak'));
-  end if;
+-- Pengaturan acara (nama, tanggal, lokasi)
+create table if not exists settings(key text primary key, value text);
+alter table settings enable row level security;
+
+-- Status kirim WhatsApp disimpan di database (sebelumnya hanya di browser admin)
+alter table employees add column if not exists wa_sent_at timestamptz;
+
+-- Pembatas percobaan login (anti tebak password / tebak 4 digit HP)
+alter table employees add column if not exists fail_count int default 0;
+alter table employees add column if not exists locked_until timestamptz;
+alter table staff add column if not exists fail_count int default 0;
+alter table staff add column if not exists locked_until timestamptz;
+
+-- Index agar hitung dan filter tetap cepat saat peserta ribuan
+create index if not exists employees_checked_idx on employees(checked_in_at);
+create index if not exists employees_nama_idx on employees(nama);
+create index if not exists redemptions_coupon_idx on redemptions(coupon_type_id);
+
+-- Undian: kunci baris hadiah agar dua undian bersamaan tidak melebihi stok
+create or replace function draw_winner(p_prize int)
+returns table(w_id uuid, w_nama text, w_nik text, w_cabang text)
+language plpgsql as $$
+declare w uuid; s int; c int;
+begin
+  select stok into s from prizes where prizes.id = p_prize for update;
+  select count(*) into c from draws where prize_id = p_prize and status <> 'forfeited';
+  if s is null or c >= s then raise exception 'Stok hadiah habis'; end if;
+  select e.id into w from employees e
+    where e.checked_in_at is not null
+      and not exists (select 1 from draws d where d.employee_id = e.id)
+    order by random() limit 1;
+  if w is null then raise exception 'Tidak ada peserta tersisa'; end if;
+  insert into draws(prize_id, employee_id) values (p_prize, w);
+  return query select e.id, e.nama, e.nik, e.cabang from employees e where e.id = w;
 end $$;
 
--- ===== Acara gathering =====
-create table if not exists gotik_acara (
-  id uuid primary key,
-  nama text not null,
-  tanggal date not null,
-  lokasi text, deskripsi text,
-  dibuat timestamptz not null default now()
-);
-create table if not exists gotik_peserta (
-  id uuid primary key,
-  acara_id uuid not null references gotik_acara(id) on delete cascade,
-  nik text not null, nama text not null, cabang text,
-  user_id uuid references gotik_users(id) on delete set null,   -- akun yang sudah mengklaim tiket
-  kode text unique not null,                                    -- GTH-XXXXXX, isi QR tiket
-  checkin_at timestamptz,
-  dibuat timestamptz not null default now(),
-  unique (acara_id, nik)
-);
-create table if not exists gotik_kupon (
-  id uuid primary key,
-  acara_id uuid not null references gotik_acara(id) on delete cascade,
-  nama text not null, urutan int not null default 0
-);
-create table if not exists gotik_redeem (
-  id uuid primary key,
-  acara_id uuid not null references gotik_acara(id) on delete cascade,
-  peserta_id uuid not null references gotik_peserta(id) on delete cascade,
-  kupon_id uuid not null references gotik_kupon(id) on delete cascade,
-  booth text,
-  dibuat timestamptz not null default now(),
-  unique (peserta_id, kupon_id)                                 -- satu jenis kupon hanya sekali per peserta
-);
-create table if not exists gotik_hadiah (
-  id uuid primary key,
-  acara_id uuid not null references gotik_acara(id) on delete cascade,
-  nama text not null, stok int not null check (stok > 0)
-);
-create table if not exists gotik_pemenang (
-  id uuid primary key,
-  acara_id uuid not null references gotik_acara(id) on delete cascade,
-  hadiah_id uuid not null references gotik_hadiah(id) on delete cascade,
-  peserta_id uuid not null references gotik_peserta(id) on delete cascade,
-  status text not null default 'menang' check (status in ('menang','batal')),
-  dibuat timestamptz not null default now(),
-  unique (acara_id, peserta_id)                                 -- satu peserta hanya menang sekali per acara
-);
-alter table gotik_acara enable row level security;
-alter table gotik_peserta enable row level security;
-alter table gotik_kupon enable row level security;
-alter table gotik_redeem enable row level security;
-alter table gotik_hadiah enable row level security;
-alter table gotik_pemenang enable row level security;
+-- Nama acak untuk mengisi segmen roda (peserta hadir yang belum menang)
+create or replace function wheel_candidates(p_n int)
+returns table(c_nama text, c_nik text)
+language sql as $$
+  select e.nama, e.nik from employees e
+  where e.checked_in_at is not null
+    and not exists (select 1 from draws d where d.employee_id = e.id)
+  order by random() limit p_n
+$$;
 
--- ===== Peran sineas =====
-alter table gotik_users drop constraint if exists gotik_users_role_check;
-alter table gotik_users add constraint gotik_users_role_check check (role in ('user','sineas','admin'));
+grant all on all tables in schema public to service_role;
+grant execute on all functions in schema public to service_role;

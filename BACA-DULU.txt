@@ -1,138 +1,50 @@
-GOTIK — PLATFORM TIKET FILM & EVENT LOKAL
-==========================================
-Ini PROYEK BARU, terpisah dari aplikasi e-voucher/gathering. Jangan ditimpa ke repo e-voucher.
+CARA PASANG (v16: pengembalian kunci, logo Gotik di halaman depan + pembawa kunci otomatis, wajib check-in)
+===========================================================
+Folder di zip ini meniru susunan proyekmu (e-voucher). Cukup salin isinya ke folder proyek
+dan pilih "Timpa / Replace" untuk file yang sudah ada.
 
-A. MENJALANKAN DI KOMPUTER SENDIRI (tanpa Supabase dulu)
-1. Ekstrak zip ke folder baru, mis. gotik
-2. Di terminal folder itu:  npm install  lalu  npm run dev
-3. Buka http://localhost:3000
-4. Data tersimpan di file .data/gotik.json (dibuat otomatis, berisi film contoh). Hapus file itu untuk mengulang dari awal.
-5. Akun admin bawaan KHUSUS di komputer sendiri:
-      email  : admin@gotik.local
-      sandi  : admin12345
-   Masuk lewat /masuk, otomatis dibawa ke panel /admin.
+URUTAN
+1. Supabase: buka SQL Editor, jalankan migration-v11.sql dan migration-v12.sql (kalau belum pernah),
+   lalu migration-v13.sql (kalau belum pernah), lalu  supabase/migration-v14.sql  (BARU, sekali saja: kolom pengembalian kunci).
+   v13 mengosongkan pemegang kunci hasil penunjukan otomatis v12 yang belum pernah discan.
+   Kamar yang kuncinya sudah benar-benar diambil tidak diubah.
+2. Salin semua file zip ke proyek (timpa). Yang berubah di v13:
+   public/gotik-logo.png          BARU: logo Gotik (latar transparan). Masuk ke folder public proyek
+   app/page.js, app/theme.css     logo kecil di samping label E-tiket khusus karyawan
+   app/api/auth/route.js          nama saat cek NIK tampil lengkap atau disensor sesuai saklar admin (default: lengkap)
+   app/admin/cek-nik/page.js      BARU: halaman admin dengan tombol Tampilkan nama lengkap / Sensor nama
+   app/admin/shell.js             menu Cek NIK
+   supabase/migration-v14.sql     BARU: kolom pengembalian kunci (key_returned_at, key_returned_by, key_returned_name)
+   lib/rooms.js                   data pengembalian ikut ke tiket
+   app/api/staff/route.js         aksi keyback (terima kunci kembali), kunci yang sudah dikembalikan tidak bisa diambil lagi
+   app/api/admin/route.js         aksi returnKey dan undoReturnKey
+   app/staff/page.js              mode KUNCI punya pilihan Ambil kunci / Kembalikan kunci
+   app/admin/kamar/page.js        status Dikembalikan, tombol Kunci kembali, Konfirmasi kunci dikembalikan, Batalkan pengembalian
+   app/page.js                    tiket menampilkan "Kunci sudah dikembalikan"
+   lib/excel.js                   ekspor kamar memuat waktu pengembalian
+   supabase/migration-v13.sql     (lewati kalau sudah pernah dijalankan)
+   lib/rooms.js                   tidak lagi menunjuk pemegang kunci otomatis
+   app/api/staff/route.js         scan KUNCI wajib sudah check-in; scan pertama di kamar = pembawa kunci; penghuni lain ditolak
+   app/api/admin/route.js         ganti pembawa kunci manual (langsung tercatat sudah diambil), reset mengosongkan pembawa kunci
+   app/page.js                    tiket: "Kunci belum diambil" sebelum ada yang discan
+   app/staff/page.js              teks mode KUNCI
+   app/admin/kamar/page.js        status kunci, tombol Ganti jadi pembawa kunci dan Reset kunci
+   lib/excel.js                   ekspor kamar
+3. Hentikan "npm run dev", hapus folder .next, lalu jalankan lagi. Untuk Vercel: commit, push, tunggu deploy.
 
-A2. TIGA PERAN, TIGA TAMPILAN (hanya halaman awal yang dipakai bersama)
-- PENONTON  -> /akun : "Akun Saya" (Tiket Film & Event, Tiket Gathering + klaim). Satu-satunya peran yang bisa memesan tiket.
-- SINEAS    -> /studio : Studio Sineas dengan menu samping ungu (Dasbor, Ajukan Screening). Mengajukan film, memantau status & penjualan.
-- ADMIN     -> /admin : Panel Admin dengan menu samping teal. Mengelola film, pengajuan, pesanan, gathering, pengguna.
-- Daftar di /daftar: pilih "Penonton" atau "Sineas / penyelenggara". Admin tidak bisa dibuat lewat pendaftaran.
-- Tiap peran yang membuka area peran lain otomatis dialihkan ke areanya sendiri. Sineas/admin yang menekan "Pesan Tiket" melihat penjelasan
-  bahwa pemesanan khusus akun penonton. Akun sineas/admin yang mau memesan harus keluar dan memakai akun penonton.
-- Admin mengubah peran seseorang di Panel Admin > Pengguna (Penonton / Sineas / Admin). Perubahan langsung berlaku.
-- Akun lama yang mendaftar sebelum ada peran Sineas berperan Penonton; jadikan Sineas lewat Panel Admin > Pengguna.
+CARA PAKAI KUNCI KAMAR
+- Tidak ada penandaan pemegang kunci saat pembagian kamar.
+- Peserta harus check-in dulu. Yang belum check-in ditolak dengan pesan "Belum check-in di pintu masuk".
+- Halaman scan panitia: pilih mode KUNCI, scan QR peserta yang datang. Penghuni kamar yang pertama discan otomatis jadi pembawa kunci.
+- Penghuni lain di kamar yang sama yang discan sesudahnya ditolak, dengan keterangan siapa pembawa kuncinya.
+- Salah scan atau pembawa kunci berganti: Admin > Kamar > Atur penghuni > "Ganti jadi pembawa kunci" pada penghuni yang benar.
+- Kunci dikembalikan: Admin > Kamar > Atur penghuni > "Reset kunci", lalu siapa pun bisa discan pertama lagi.
+- Kalau pembawa kunci dikeluarkan atau pindah kamar, status kunci kamar lama otomatis direset.
 
-B. AKUN & PEMESANAN
-- Pemesanan wajib punya akun. Belum masuk -> diarahkan ke /masuk lalu kembali ke halaman pemesanan.
-- Daftar sendiri di /daftar (nama, email, WhatsApp, sandi min. 8 karakter).
-- E-tiket tersimpan di Akun Saya > Tiket Film & Event.
-- Bioskop: pilih kursi (LAYAR di atas, baris A paling bawah (terjauh dari layar), nomor kursi dari kanan ke kiri, huruf I dilewati: A B C D E F G H J K ...).
-  Cafe/Event: pilih jumlah tiket. Satu kursi tidak bisa dipesan dua orang; pesanan dibatalkan = kursi dibuka lagi.
-
-B2. SINEAS MENGAJUKAN SCREENING
-- Tombol "Ajukan Screening" (beranda dan /sineas) mengarah ke daftar akun sineas / Studio Sineas (/studio/ajukan). Hanya akun sineas.
-- Isi data film + satu jadwal. Pengajuan berstatus "Menunggu persetujuan" dan BELUM tampil di publik.
-- Admin: tab "Pengajuan" > Setujui & tayangkan, atau Tolak (dengan alasan yang dilihat sineas).
-- Sineas melihat status pengajuan dan penjualan filmnya (tiket terjual, pendapatan) di halaman yang sama.
-
-B3. ACARA GATHERING (admin > tab Gathering)
-- Buat acara (nama, tanggal, lokasi). Bisa banyak acara; pilih acara lewat menu di atas.
-- Peserta: tempel dari Excel (NIK, Nama, Cabang), atau tambah satu per satu. NIK ganda dilewati. Tiap peserta dapat kode tiket GTH-XXXXXX. Ada tombol Unduh CSV.
-- Peserta klaim tiket di Akun Saya > Tiket Gathering: isi NIK + nama persis seperti daftar. Tiket (QR, status check-in, kupon, hadiah) muncul di akunnya.
-  Satu tiket hanya bisa diklaim satu akun; admin bisa "Lepas klaim".
-- Kupon & Hadiah: atur jenis kupon (Makan, Merchandise, dst) dan hadiah doorprize beserta stoknya.
-- Check-in & Redeem: ketik kode tiket atau NIK. Redeem kupon hanya untuk yang sudah check-in, satu jenis kupon sekali per orang.
-- Undian: hanya peserta yang sudah check-in dan belum menang yang ikut. Satu orang menang maksimal sekali; "Hanguskan" mengembalikan stok hadiah.
-- Data gathering lama TIDAK otomatis pindah (database-nya terpisah). Ekspor peserta dari aplikasi gathering lama ke Excel, lalu tempel di tab Peserta.
-- Belum dibawa dari aplikasi gathering lama: akun panitia terpisah, pembagian kamar & kunci, survey, layar panggung spin wheel, impor .xlsx langsung, pemindai QR kamera.
-
-C. PANEL ADMIN (/admin, hanya akun admin)
-- Ringkasan: pendapatan, tiket terjual, pesanan, jumlah hadir, penjualan per film
-- Film & Jadwal: daftarkan film baru, ubah, tampil/sembunyikan, hapus; tambah/hapus jadwal (tempat, tanggal, jam, harga, kuota)
-- Pesanan: semua pesanan, batalkan pesanan
-- Check-in: ketik kode tiket (isi QR); tiket yang sama tidak bisa dipakai dua kali
-- Pengguna: lihat akun, jadikan admin / cabut admin
-- Poster: isi "alamat gambar poster" (https://... atau /poster/nama.jpg dari folder public/poster). Dinding poster di beranda ikut berubah.
-
-D. PASANG KE VERCEL + SUPABASE (produksi)
-1. Buat project Supabase BARU, buka SQL Editor, jalankan isi  supabase/gotik-schema.sql
-   (kalau sebelumnya sudah menjalankan versi lama: jalankan supabase/migration-v2.sql, lalu supabase/migration-v3-peran-sineas.sql)
-   WAJIB: tanpa migration-v3, daftar sebagai Sineas gagal dengan "Terjadi kesalahan di server".
-2. Di Vercel > Settings > Environment Variables isi:
-      SESSION_SECRET (teks acak panjang), ADMIN_EMAIL, ADMIN_PASSWORD, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
-3. Deploy. Masuk di /masuk dengan ADMIN_EMAIL + ADMIN_PASSWORD, buka Admin > Film & Jadwal (tombol "Isi data contoh" bila ingin contoh).
-CATATAN: jalur Supabase sudah ditulis tetapi BELUM diuji ke project Supabase sungguhan (yang diuji penuh: penyimpanan file lokal).
-Di Vercel tanpa Supabase data hanya sementara dan hilang saat server restart.
-
-E. PEMBAYARAN (v10: sudah tidak langsung menerbitkan tiket)
-- Alur: Pesan -> pesanan "menunggu" (kursi/kuota DITAHAN 30 menit) -> halaman /bayar/KODE:
-    QRIS            -> kode QR untuk di-scan (GoPay, OVO, DANA, ShopeePay, m-banking)
-    Virtual Account -> nomor VA (BCA / BNI / BRI / Permata) + tombol Salin
-  Halaman otomatis berpindah ke e-tiket begitu pembayaran lunas. Pesanan yang lewat batas waktu dibatalkan otomatis dan kursi dibuka lagi.
-  Tiket (QR) hanya muncul untuk pesanan LUNAS. Check-in menolak pesanan yang belum lunas.
-- Pembayaran sungguhan lewat Midtrans Core API (lib/bayar.js). Isi MIDTRANS_SERVER_KEY (sandbox dulu). Lalu di dashboard Midtrans >
-  Settings > Payment > Notification URL isi:  https://DOMAIN-KAMU/api/pembayaran/notif
-  Webhook memverifikasi tanda tangan lalu mengecek ulang status ke Midtrans; halaman bayar juga mengecek langsung, jadi tiket tetap terbit bila webhook telat.
-- Tanpa MIDTRANS_SERVER_KEY di komputer sendiri = MODE SIMULASI (nomor VA/QR palsu + tombol "Simulasikan sudah bayar"). Di produksi tanpa kunci,
-  pemesanan DITOLAK (tidak pernah menerbitkan tiket gratis). ALLOW_SIMULASI=1 hanya untuk uji di preview.
-- Bayar setelah pesanan kedaluwarsa: bila kursi masih kosong tiket dihidupkan lagi; bila sudah terjual, status jadi "Perlu refund" (tampil di Panel Admin > Pesanan, refund manual lewat dashboard Midtrans).
-- E-wallet terpisah dihapus dari pilihan: QRIS sudah bisa dibayar semua dompet digital.
-- PENTING: jalur Midtrans ditulis sesuai dokumentasi tetapi BELUM diuji dengan kunci sandbox sungguhan (alur simulasi diuji penuh). Uji di sandbox sebelum dibuka ke publik.
-
-F. TRAILER (YouTube)
-- Kolom "Trailer YouTube" di formulir film (admin) dan formulir pengajuan sineas. Tempel tautan https://www.youtube.com/watch?v=xxxxxxxxxxx, https://youtu.be/xxxxxxxxxxx, tautan /shorts/, atau ID 11 karakternya.
-- Halaman film memutar trailer otomatis (tanpa suara) sebagai latar hero. Tautan non-YouTube ditolak. Upload video ke YouTube dengan visibilitas "Publik" atau "Tidak publik (Unlisted)"; JANGAN "Pribadi", dan pastikan "Izinkan penyematan" aktif (YouTube Studio > Detail > Tampilkan lainnya).
-- Trailer lama yang sudah tersimpan sebagai ID Dailymotion tetap tampil seperti biasa; saat diganti, isi dengan tautan YouTube.
-
-G. VERIFIKASI SINEAS (data pribadi sensitif)
-- Pengajuan screening WAJIB menyertakan: produser (nama sesuai KTP, NIK 16 digit, alamat KTP, alamat domisili, foto KTP, foto produser),
-  sutradara (nama, NIK, alamat KTP, foto KTP), rekening pencairan (bank, nomor, nama pemilik), dan centang persetujuan data.
-- NIK dicek format (16 digit, kode provinsi/tanggal/bulan masuk akal). Foto dikecilkan di browser, server memeriksa isi file benar-benar gambar (JPG/PNG/WEBP, maks. 1,2 MB).
-- Foto disimpan PRIVAT: bucket Supabase "gotik-kyc" (bukan publik) atau folder .data/kyc di komputer sendiri. Hanya admin yang bisa membukanya lewat /api/kyc.
-  Data NIK/rekening ada di tabel terpisah gotik_kyc, tidak ikut ke halaman publik.
-- Admin: Panel Admin > Pengajuan menampilkan seluruh data + foto; ada peringatan bila nama pemilik rekening berbeda dengan nama produser. Menyetujui = menandai terverifikasi.
-- Sineas: Studio melihat rekening tersamar (BCA •••• 7890) dan status verifikasi. Pengajuan berikutnya mengisi otomatis data produser & rekening (foto diunggah ulang).
-- Film yang dibuat langsung oleh admin tidak butuh verifikasi.
-- Pendapatan sineas di Studio kini TIDAK menghitung biaya layanan platform (Rp2.500/transaksi).
-
-H. SUPABASE: jalankan supabase/migration-v4-pembayaran-trailer-verifikasi.sql (instalasi lama) -- instalasi baru cukup gotik-schema.sql.
-   Tanpa migration-v4, pemesanan dan pengajuan gagal. Skrip itu juga membuat bucket privat gotik-kyc. Isi env MIDTRANS_SERVER_KEY (lihat .env.example).
-
-J. DIALOG
-- Semua konfirmasi (hapus, batalkan, ubah peran, setujui) dan isian alasan penolakan memakai dialog buatan Gotik (app/dialog.js), bukan popup bawaan browser.
-  Tombol berbahaya berwarna merah dan fokus awalnya di "Batal"; bisa ditutup dengan Esc atau klik latar. Pakai useDialog() untuk dialog baru.
-
-I. MASIH BELUM
-- Pencairan dana ke sineas masih manual (rekening sudah tercatat; belum ada laporan/ekspor pencairan, lihat SARAN.md).
-- Pemindai QR kamera untuk check-in (sementara ketik kode). Kirim e-tiket ke WhatsApp/email, lupa sandi, batas percobaan login.
-
-F. FILM PENUH (DAILYMOTION) + TRAILER (YOUTUBE)  [v23]
-- Tiap film punya dua tautan terpisah: Trailer = YouTube (diputar otomatis sebagai latar hero), Film penuh = Dailymotion (pemutar "Tonton film" di halaman film).
-- Tempel tautan apa saja: https://www.dailymotion.com/video/xc1vttm, dai.ly/xc1vttm, /embed/video/..., atau ID-nya saja (xc1vttm). Disimpan sebagai ID di kolom film_penuh.
-- Diisi di Panel Admin > Film & Jadwal, dan oleh sineas di Studio > Ajukan Screening. Pemutar baru memuat Dailymotion saat tombol putar ditekan.
-- Sineas yang mengisi film penuh boleh MENGOSONGKAN jadwal tayang (film online saja). Halaman film otomatis menyembunyikan bagian "Pilih jadwal" bila tidak ada jadwal.
-- WAJIB untuk Supabase: jalankan supabase/migration-v5-film-penuh.sql (tanpa ini menyimpan film gagal). Mode file lokal tidak perlu migrasi.
-- Catatan: video Dailymotion yang diatur "privat" atau dibatasi domain tidak bisa diputar di Gotik; pastikan video publik/embed diizinkan. Tontonan saat ini GRATIS untuk semua pengunjung (belum ada paywall/tiket streaming).
-- Perbaikan kecil: tambah film baru dari admin tanpa kolom slug sebelumnya berpotensi error (variabel title); sudah diperbaiki.
-- Dailymotion kini memakai pemutar ber-ID: di Dailymotion Studio > Players salin Player ID, isi NEXT_PUBLIC_DAILYMOTION_PLAYER_ID (lokal: file .env.local; Vercel: Environment Variables), lalu deploy ulang.
-- 'Forbidden' = Dailymotion menolak: embed dibatasi (Studio > Media > Video > buka video > Advanced > Domain restrictions) atau pemutar tanpa Player ID.
-- UPDATE: Dailymotion mewajibkan Player ID di semua alamat embed; embed tanpa Player ID dibalas 403 'Forbidden'. Ambil Player ID di https://www.dailymotion.com/partner/embed/players (buat player bila belum ada). Tanpa NEXT_PUBLIC_DAILYMOTION_PLAYER_ID, tombol di halaman film membuka video di Dailymotion (tidak ditanam).
-- Tanpa Player ID sendiri, Gotik memakai Player ID contoh dari dokumentasi Dailymotion (x8lr5), seperti di tutorial embed Blogger. Ini cara pintas: Dailymotion bisa mengubah atau menonaktifkannya kapan saja, dan iklan/statistik tidak tercatat di akunmu. Bila Embeds sudah aktif di akunmu, buat player sendiri dan isi NEXT_PUBLIC_DAILYMOTION_PLAYER_ID.
-- Kolom Trailer dan Film penuh kini menerima KODE EMBED hasil copy (YouTube: Bagikan > Sematkan; Dailymotion: <script ... data-video> atau <iframe>), selain tautan biasa. Sistem mengambil ID videonya saja.
-- Trailer di hero: bila autoplay diblokir browser, muncul tombol '▶ Putar trailer' setelah 5 detik.
-- Perbaikan trailer hero: iframe tidak lagi disembunyikan (opacity 0) saat memuat, karena YouTube bisa menahan autoplay pada pemutar yang tidak terlihat.
-
-G. JENDELA RILIS + TONTON ONLINE  [v24]
-- Di Panel Admin > Film, bila kolom Film penuh terisi muncul dua tanggal: 'Tayang online mulai' dan 'sampai' (boleh kosong). Film penuh hanya bisa ditonton di dalam jendela itu; sebelum mulai, halaman film menulis kapan tersedia.
-- Beranda punya bagian 'Tonton online' berisi film yang jendelanya sedang buka, termasuk film yang HANYA online (tanpa jadwal tiket).
-- WAJIB untuk Supabase: jalankan supabase/migration-v6-jendela-rilis.sql. Film dari Studio sineas tidak punya tanggal ini, jadi langsung tersedia online setelah disetujui.
-- Tautan film kini punya pratinjau saat dibagikan (judul, sinopsis, poster bila berupa alamat http/https).
-- Film yang jendela onlinenya sedang buka TIDAK menjual tiket: tombol Pesan Tiket dan bagian jadwal disembunyikan, film hanya tampil di 'Tonton online', dan pemesanan ditolak di server. Tiket yang sudah dibeli sebelumnya tetap berlaku. Mau tetap jual tiket screening sambil online? Isi 'Tayang online mulai' setelah jadwal live terakhir.
-- Tombol '▶ Trailer' di halaman film membuka pemutar YouTube biasa di jendela (diputar setelah ditekan, tidak kena blokir autoplay). Trailer latar hero tetap dicoba otomatis, tetapi tombol ini jalur yang pasti.
-
-[v26] Trailer YouTube dicek lewat oEmbed saat halaman film dimuat. Bila video privat/dihapus/penyematan dimatikan pemilik, trailer tidak dipasang (hero tampil poster) dan muncul tautan 'Tonton di YouTube'. Iframe hero juga dilepas bila YouTube melapor galat. Pembatasan per negara tidak terdeteksi otomatis.
-[v27] Tombol suara trailer hero: memakai perintah unMute + setVolume; bila YouTube tidak melapor bersuara dalam 0,9 detik, pemutar dimuat ulang dengan mute=0 (trailer mulai dari awal).
-[v28] Tombol suara hero: bila YouTube tidak melapor bersuara dalam 0,9 detik, terbuka jendela trailer ber-kontrol (suara pasti bisa dinyalakan di situ). Mekanisme muat ulang mute=0 dihapus.
-[v29] Tombol volume trailer dan jendela trailer dihapus. Di pojok kanan atas hero ada tombol '▶ Tonton trailer' yang membuka video di YouTube (tab baru). Trailer latar tetap berjalan tanpa suara.
-[v30] Dinding poster beranda kini bergulir terus (kolom ganjil naik, genap turun), bukan hanya bergeser 26px. Bila Windows/HP mematikan animasi (reduce motion), dinding sengaja diam.
-[v31] Panel Admin > Film: tombol 'Ubah' kini menggulir otomatis ke formulir (formulir ada di atas daftar, jadi film di bagian bawah tampak 'tidak bisa diubah') dan memfokuskan judul.
+PENGEMBALIAN KUNCI
+- Halaman scan panitia: pilih mode KUNCI, lalu pilih "Kembalikan kunci". Scan QR (atau ketik NIK) penghuni kamar yang mengembalikan.
+  Penghuni mana pun di kamar itu boleh mengembalikan, tidak harus pembawa kunci.
+- Kunci harus sudah diambil dulu. Dicatat sekali saja; scan kedua ditolak dengan keterangan kapan sudah dikembalikan.
+- Kunci yang sudah dikembalikan tidak bisa diambil lagi lewat scan. Kalau salah catat: Admin > Kamar > Atur penghuni > Batalkan pengembalian.
+- Admin bisa mengonfirmasi manual: tombol "Kunci kembali" di daftar kamar, atau "Konfirmasi kunci dikembalikan" di Atur penghuni.
+- "Reset kunci" mengosongkan semuanya (pembawa kunci, waktu ambil, waktu kembali).
